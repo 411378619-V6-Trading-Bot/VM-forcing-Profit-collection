@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="NTFS Mount"
 SCRIPT_EXPLAINER="This script automates mounting NTFS drives locally in your system."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -150,7 +150,7 @@ If you want to cancel, type 'exit' and press [ENTER].")
         msg_box "Please don't use spaces!"
     elif ! echo "$MOUNT_PATH" | grep -q "^/mnt/"
     then
-        msg_box "The directory has to stat with '/mnt/'"
+        msg_box "The directory has to start with '/mnt/'"
     elif grep -q " $MOUNT_PATH " /etc/fstab
     then
         msg_box "The mountpoint already exists in fstab. Please try a different one."
@@ -194,29 +194,64 @@ then
         msg_box "Plex Media Server found. We are now adjusting Plex to be able to use the new drive.
 This can take a while. Please be patient!"
         print_text_in_color "$ICyan" "Downloading the needed tool to get the current Plex config..."
-        docker pull assaflavie/runlike
-        echo '#/bin/bash' > /tmp/pms-conf
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock assaflavie/runlike -p plex >> /tmp/pms-conf
-        if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" /tmp/pms-conf
+        docker pull "$RUNLIKE_IMAGE"
+        PMS_CONF="$(mktemp)"
+        echo '#!/bin/bash' > "$PMS_CONF"
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNLIKE_IMAGE" -p plex >> "$PMS_CONF"
+        if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" "$PMS_CONF"
         then
             MOUNT_PATH_SED="${MOUNT_PATH//\//\\/}"
-            sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" /tmp/pms-conf
+            sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" "$PMS_CONF"
             docker stop plex
             if ! docker rm plex
             then
                 msg_box "Something failed while removing the old container."
                 return
             fi
-            if ! bash /tmp/pms-conf
+            if ! bash "$PMS_CONF"
             then
-                msg_box "Starting the new container failed. You can find the config here: '/tmp/pms-conf'"
+                msg_box "Starting the new container failed. You can find the config here: '$PMS_CONF'"
                 return
             fi
-            rm /tmp/pms-conf
+            rm -f "$PMS_CONF"
             msg_box "Plex was adjusted!"
         else
-            rm /tmp/pms-conf
+            rm -f "$PMS_CONF"
             msg_box "No need to update Plex, since the drive is already mounted to Plex."
+        fi
+    fi
+
+    # Test if Jellyfin is installed
+    if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^jellyfin$"
+    then
+        # Reconfiguring Jellyfin
+        msg_box "Jellyfin found. We are now adjusting Jellyfin to be able to use the new drive.
+This can take a while. Please be patient!"
+        print_text_in_color "$ICyan" "Downloading the needed tool to get the current Jellyfin config..."
+        docker pull "$RUNLIKE_IMAGE"
+        JELLYFIN_CONF="$(mktemp)"
+        echo '#!/bin/bash' > "$JELLYFIN_CONF"
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNLIKE_IMAGE" -p jellyfin >> "$JELLYFIN_CONF"
+        if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" "$JELLYFIN_CONF"
+        then
+            MOUNT_PATH_SED="${MOUNT_PATH//\//\\/}"
+            sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" "$JELLYFIN_CONF"
+            docker stop jellyfin
+            if ! docker rm jellyfin
+            then
+                msg_box "Something failed while removing the old container."
+                return
+            fi
+            if ! bash "$JELLYFIN_CONF"
+            then
+                msg_box "Starting the new container failed. You can find the config here: '$JELLYFIN_CONF'"
+                return
+            fi
+            rm -f "$JELLYFIN_CONF"
+            msg_box "Jellyfin was adjusted!"
+        else
+            rm -f "$JELLYFIN_CONF"
+            msg_box "No need to update Jellyfin, since the drive is already mounted to Jellyfin."
         fi
     fi
     return

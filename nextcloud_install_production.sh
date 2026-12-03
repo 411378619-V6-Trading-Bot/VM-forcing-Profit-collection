@@ -1,9 +1,9 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
+# GNU General Public License v3.0
+# https://github.com/nextcloud/vm/blob/main/LICENSE
 
-# Prefer IPv4 for apt
-echo 'Acquire::ForceIPv4 "true";' >> /etc/apt/apt.conf.d/99force-ipv4
 
 # Fix fancy progress bar for apt-get
 # https://askubuntu.com/a/754653
@@ -18,7 +18,7 @@ then
 fi
 
 # Install curl if not existing
-if [ "$(dpkg-query -W -f='${Status}' "curl" 2>/dev/null | grep -c "ok installed")" == "1" ]
+if dpkg-query -W -f='${Status}' "curl" 2>/dev/null | grep -q "ok installed"
 then
     echo "curl OK"
 else
@@ -26,12 +26,52 @@ else
     apt-get install curl -y
 fi
 
+# Install whiptail if not existing
+if dpkg-query -W -f='${Status}' "whiptail" 2>/dev/null | grep -q "ok installed"
+then
+    echo "whiptail OK"
+else
+    apt-get update -q4
+    apt-get install whiptail -y
+fi
+
 true
 SCRIPT_NAME="Nextcloud Install Script"
 SCRIPT_EXPLAINER="This script is installing all requirements that are needed for Nextcloud to run.
 It's the first of two parts that are necessary to finish your customized Nextcloud installation."
 # shellcheck source=lib.sh
-source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+if ! source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/main/static/fetch_lib.sh)
+then
+    source <(curl -sL https://cdn.statically.io/gh/nextcloud/vm/main/static/fetch_lib.sh)
+fi
+
+# Check for errors + debug code and abort if something isn't right
+# 1 = ON
+# 0 = OFF
+DEBUG=0
+debug_mode
+
+# Check if root
+root_check
+
+# Test RAM size (2GB min) + CPUs (min 1)
+ram_check 2 Nextcloud
+cpu_check 1 Nextcloud
+
+# Check if dpkg or apt is running
+is_process_running apt
+is_process_running dpkg
+
+# Check distribution and version
+if ! version "$LATEST_VERSION" "$DISTRO" "$SUPPORTED_VERSION_MAX"
+then
+    msg_box "This script can only be run on Ubuntu $LATEST_VERSION (server)."
+    exit 1
+fi
+
+# Automatically restart services
+# Restart mode: (l)ist only, (i)nteractive or (a)utomatically.
+sed -i "s|#\$nrconf{restart} = .*|\$nrconf{restart} = 'a';|g" /etc/needrestart/needrestart.conf
 
 # Check for flags
 if [ "$1" = "" ]
@@ -59,17 +99,16 @@ then
     msg_box "$SCRIPT_EXPLAINER"
 fi
 
-# Check if dpkg or apt is running
-is_process_running apt
-is_process_running dpkg
-
 # Create a placeholder volume before modifying anything
+# Ask about snapshots first
+export SNAPSHOTS_ENABLED=""
 if [ -z "$PROVISIONING" ]
 then
     if ! does_snapshot_exist "NcVM-installation" && yesno_box_no "Do you want to use LVM snapshots to be able to restore your root partition during upgrades and such?
 Please note: this feature will not be used by this script but by other scripts later on.
 For now we will only create a placeholder volume that will be used to let some space for snapshot volumes.
-Be aware that you will not be able to use the built-in backup solution if you choose 'No'!"
+Be aware that you will not be able to use the built-in backup solution if you choose 'No'!
+Enabling this will also force an automatic reboot after running the update script!"
     then
         check_free_space
         if [ "$FREE_SPACE" -ge 50 ]
@@ -78,6 +117,7 @@ Be aware that you will not be able to use the built-in backup solution if you ch
             sleep 1
             # Create a placeholder snapshot
             check_command lvcreate --size 5G --name "NcVM-installation" ubuntu-vg
+            export SNAPSHOTS_ENABLED="yes"
         else
             print_text_in_color "$IRed" "Could not create volume because of insufficient space..."
             sleep 2
@@ -85,95 +125,22 @@ Be aware that you will not be able to use the built-in backup solution if you ch
     fi
 fi
 
-# Install lshw if not existing
-if [ "$(dpkg-query -W -f='${Status}' "lshw" 2>/dev/null | grep -c "ok installed")" == "1" ]
-then
-    print_text_in_color "$IGreen" "lshw OK"
-else
-    apt-get update -q4 & spinner_loading
-    apt-get install lshw -y
-fi
-
-# Install net-tools if not existing
-if [ "$(dpkg-query -W -f='${Status}' "net-tools" 2>/dev/null | grep -c "ok installed")" == "1" ]
-then
-    print_text_in_color "$IGreen" "net-tools OK"
-else
-    apt-get update -q4 & spinner_loading
-    apt-get install net-tools -y
-fi
-
-# Install whiptail if not existing
-if [ "$(dpkg-query -W -f='${Status}' "whiptail" 2>/dev/null | grep -c "ok installed")" == "1" ]
-then
-    print_text_in_color "$IGreen" "whiptail OK"
-else
-    apt-get update -q4 & spinner_loading
-    apt-get install whiptail -y
-fi
-
-true
-# shellcheck source=lib.sh
-source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
-
-# Check for errors + debug code and abort if something isn't right
-# 1 = ON
-# 0 = OFF
-DEBUG=0
-debug_mode
-
-# Check if root
-root_check
-
-# Test RAM size (2GB min) + CPUs (min 1)
-ram_check 2 Nextcloud
-cpu_check 1 Nextcloud
-
-# Download needed libraries before execution of the first script
-mkdir -p "$SCRIPTS"
-download_script GITHUB_REPO lib
-download_script STATIC fetch_lib
-
-# Set locales
-run_script ADDONS locales
-
-# Create new current user
-download_script STATIC adduser
-bash $SCRIPTS/adduser.sh "nextcloud_install_production.sh"
-rm -f $SCRIPTS/adduser.sh
-
-# Check distribution and version
-if ! version 20.04 "$DISTRO" 20.04.6
-then
-    msg_box "This script can only be run on Ubuntu 20.04 (server)."
-    exit 1
-fi
-# Use this when Ubuntu 18.04 is deprecated from the function:
-#check_distro_version
-check_universe
-check_multiverse
-
-# Check if key is available
-if ! site_200 "$NCREPO"
-then
-    msg_box "Nextcloud repo is not available, exiting..."
-    exit 1
-fi
-
-# Test Home/SME function
-if home_sme_server
-then
-    msg_box "This is the Home/SME server, function works!"
-else
-    print_text_in_color "$ICyan" "Home/SME Server not detected. No worries, just testing the function."
-    sleep 3
-fi
-
 # Fix LVM on BASE image
+# Ask about disk space - now snapshots have been reserved, we can use remaining space
+export USE_ALL_DISK_SPACE=""
 if grep -q "LVM" /etc/fstab
 then
+    # In provisioning mode, always extend
+    # In normal mode, ask the user
     if [ -n "$PROVISIONING" ] || yesno_box_yes "Do you want to make all free space available to your root partition?"
     then
+        export USE_ALL_DISK_SPACE="yes"
+    fi
+fi
+
+# Extend LVM if requested
+if [ "$USE_ALL_DISK_SPACE" = "yes" ]
+then
     # Resize LVM (live installer is &%¤%/!
     # VM
     print_text_in_color "$ICyan" "Extending LVM, this may take a long time..."
@@ -198,24 +165,86 @@ then
             fi
         fi
     done
-    fi
+fi
+
+# Cleanup environment variables
+unset SNAPSHOTS_ENABLED
+unset USE_ALL_DISK_SPACE
+
+# Install needed dependencies
+install_if_not lshw
+install_if_not net-tools
+install_if_not whiptail
+install_if_not apt-utils
+install_if_not keyboard-configuration
+
+# Nice to have dependencies
+install_if_not bash-completion
+install_if_not htop
+install_if_not iputils-ping
+
+# Download needed libraries before execution of the first script
+mkdir -p "$SCRIPTS"
+
+# Create local backup (in case GitHub is rate limited during install)
+ensure_local_backup_repo
+
+download_script GITHUB_REPO lib
+download_script STATIC fetch_lib
+
+# Set locales
+run_script ADDONS locales
+
+# Create new current user
+download_script STATIC adduser
+bash "$SCRIPTS"/adduser.sh "nextcloud_install_production.sh"
+rm -f "$SCRIPTS"/adduser.sh
+
+check_universe
+check_multiverse
+
+# Check if key is available
+if ! site_200 "$NCREPO"
+then
+    msg_box "Nextcloud repo is not available, exiting..."
+    exit 1
+fi
+
+# Test Home/SME function
+if home_sme_server
+then
+    msg_box "This is the Home/SME server, function works!"
+else
+    print_text_in_color "$ICyan" "Home/SME Server not detected. No worries, just testing the function."
+    sleep 3
 fi
 
 # Check if it's a clean server
 stop_if_installed postgresql
+# Stop if any versioned PostgreSQL is already installed (covers PG 9.x through 30)
+for PG_VER in 9.{0..9} {10..30}
+do
+    stop_if_installed postgresql-"$PG_VER"
+done
 stop_if_installed apache2
 stop_if_installed nginx
 stop_if_installed php
 stop_if_installed php-fpm
 stop_if_installed php-common
-stop_if_installed php"$PHPVER"-fpm
-stop_if_installed php7.0-fpm
-stop_if_installed php7.1-fpm
-stop_if_installed php7.2-fpm
-stop_if_installed php7.3-fpm
-stop_if_installed php8.0-fpm
+# Stop if any php-fpm (current or older) is already installed — must be a clean server
+for PHP_MAJOR in 7 8
+do
+    for PHP_MINOR in 0 1 2 3 4 5 6 7 8 9
+    do
+        stop_if_installed php"$PHP_MAJOR.$PHP_MINOR"-fpm
+    done
+done
 stop_if_installed mysql-common
 stop_if_installed mariadb-server
+
+# Make sure add-apt-repository exists (needed in lib.sh)
+# Install it before the purge below, python3-software-properties recommends unattended-upgrades
+install_if_not software-properties-common
 
 # We don't want automatic updates since they might fail (we use our own script)
 if is_this_installed unattended-upgrades
@@ -246,11 +275,14 @@ install_if_not apt-transport-https
 # Install build-essentials to get make
 install_if_not build-essential
 
+# Install a decent text editor
+install_if_not nano
+
+# Install package for crontab
+install_if_not cron
+
 # Make sure sudo exists (needed in adduser.sh)
 install_if_not sudo
-
-# Make sure add-apt-repository exists (needed in lib.sh)
-install_if_not software-properties-common
 
 # Set dual or single drive setup
 if [ -n "$PROVISIONING" ]
@@ -299,7 +331,7 @@ case "$choice" in
 esac
 
 # Set DNS resolver
-# https://unix.stackexchange.com/questions/442598/how-to-configure-systemd-resolved-and-systemd-networkd-to-use-local-dns-server-f    
+# https://unix.stackexchange.com/questions/442598/how-to-configure-systemd-resolved-and-systemd-networkd-to-use-local-dns-server-f
 while :
 do
     if [ -n "$PROVISIONING" ]
@@ -311,7 +343,8 @@ do
 $MENU_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 "Quad9" "(https://www.quad9.net/)" \
 "Cloudflare" "(https://www.cloudflare.com/dns/)" \
-"Local" "($GATEWAY) - DNS on gateway" 3>&1 1>&2 2>&3)
+"Local" "($GATEWAY) - DNS on gateway" \
+"Expert" "If you really know what you're doing!" 3>&1 1>&2 2>&3)
     fi
 
     case "$choice" in
@@ -323,9 +356,23 @@ $MENU_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
         ;;
         "Local")
             sed -i "s|^#\?DNS=.*$|DNS=$GATEWAY|g" /etc/systemd/resolved.conf
+            systemctl restart systemd-resolved.service
             if network_ok
             then
                 break
+            else
+                msg_box "Could not validate the local DNS server. Pick an Internet DNS server and try again."
+                continue
+            fi
+        ;;
+        "Expert")
+            OWNDNS=$(input_box_flow "Please choose your own DNS server(s) with a space in between, e.g: $GATEWAY 9.9.9.9 (NS1 NS2)")
+            sed -i "s|^#\?DNS=.*$|DNS=$OWNDNS|g" /etc/systemd/resolved.conf
+            systemctl restart systemd-resolved.service
+            if network_ok
+            then
+                break
+                unset OWNDNS 
             else
                 msg_box "Could not validate the local DNS server. Pick an Internet DNS server and try again."
                 continue
@@ -343,22 +390,32 @@ $MENU_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 done
 
 # Install PostgreSQL
-# sudo add-apt-repository "deb http://apt.postgresql.org/pub/repos/apt/ bionic-pgdg main"
-# curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo apt-key add -
 apt-get update -q4 & spinner_loading
-apt-get install postgresql -y
+install_if_not postgresql
 
-# Create DB
+# Create DB with proper permissions for Nextcloud 30+
+# PostgreSQL 15+ requires explicit schema permissions
 cd /tmp
-sudo -u postgres psql <<END
-CREATE USER $NCUSER WITH PASSWORD '$PGDB_PASS';
-CREATE DATABASE nextcloud_db WITH OWNER $NCUSER TEMPLATE template0 ENCODING 'UTF8';
+if ! sudo -u postgres psql <<END
+CREATE USER $PGDB_USER WITH PASSWORD '$PGDB_PASS';
+CREATE DATABASE nextcloud_db WITH OWNER $PGDB_USER TEMPLATE template0 ENCODING 'UTF8';
+\c nextcloud_db
+GRANT CREATE ON SCHEMA public TO $PGDB_USER;
+GRANT ALL ON SCHEMA public TO $PGDB_USER;
+ALTER DATABASE nextcloud_db OWNER TO $PGDB_USER;
 END
+then
+    print_text_in_color "$IRed" "Failed to create PostgreSQL database with proper permissions!"
+    print_text_in_color "$ICyan" "Please report this to $ISSUES"
+    exit 1
+fi
+
 print_text_in_color "$ICyan" "PostgreSQL password: $PGDB_PASS"
+print_text_in_color "$IGreen" "PostgreSQL database created with schema permissions for Nextcloud 30+"
 systemctl restart postgresql.service
 
 # Install Apache
-check_command apt-get install apache2 -y
+check_command install_if_not apache2
 a2enmod rewrite \
         headers \
         proxy \
@@ -369,8 +426,9 @@ a2enmod rewrite \
         dir \
         authz_core \
         alias \
+        mpm_event \
         ssl
-
+        
 # We don't use Apache PHP (just to be sure)
 a2dismod mpm_prefork
 
@@ -387,26 +445,22 @@ echo "ServerTokens Prod"
 fi
 
 # Install PHP "$PHPVER"
-apt-get update -q4 & spinner_loading
-check_command apt-get install -y \
-    php"$PHPVER"-fpm \
-    php"$PHPVER"-intl \
-    php"$PHPVER"-ldap \
-    php"$PHPVER"-imap \
-    php"$PHPVER"-gd \
-    php"$PHPVER"-pgsql \
-    php"$PHPVER"-curl \
-    php"$PHPVER"-xml \
-    php"$PHPVER"-zip \
-    php"$PHPVER"-mbstring \
-    php"$PHPVER"-soap \
-    php"$PHPVER"-json \
-    php"$PHPVER"-gmp \
-    php"$PHPVER"-bz2 \
-    php"$PHPVER"-bcmath \
-    php-pear
-    # php"$PHPVER"-imagick \
-    # libmagickcore-6.q16-3-extra
+install_if_not php"$PHPVER"-fpm
+install_if_not php"$PHPVER"-intl
+install_if_not php"$PHPVER"-ldap
+# php-imap was deprecated in PHP 8.4 and removed in PHP 8.5 (no longer in Ubuntu).
+# Nextcloud Mail uses bytestream/horde-imap-client (pure PHP) and does not need it.
+install_if_not php"$PHPVER"-gd
+install_if_not php"$PHPVER"-pgsql
+install_if_not php"$PHPVER"-curl
+install_if_not php"$PHPVER"-xml
+install_if_not php"$PHPVER"-zip
+install_if_not php"$PHPVER"-mbstring
+install_if_not php"$PHPVER"-soap
+install_if_not php"$PHPVER"-gmp
+install_if_not php"$PHPVER"-bz2
+install_if_not php"$PHPVER"-bcmath
+install_if_not php-pear
 
 # Enable php-fpm
 a2enconf php"$PHPVER"-fpm
@@ -458,15 +512,23 @@ restart_webserver
 calculate_php_fpm
 
 # Install VM-tools
-install_if_not open-vm-tools
+if [ "$SYSVENDOR" == "VMware, Inc." ];
+then
+    install_if_not open-vm-tools
+elif [[ "$SYSVENDOR" == "QEMU" || "$SYSVENDOR" == "Red Hat" ]];
+then
+    install_if_not qemu-guest-agent
+    systemctl enable qemu-guest-agent
+    systemctl start qemu-guest-agent
+fi
 
 # Get not-latest Nextcloud version
 if [ -n "$NOT_LATEST" ]
-then  
+then
     while [ -z "$NCVERSION" ]
     do
         print_text_in_color "$ICyan" "Fetching the not-latest Nextcloud version..."
-        NCVERSION=$(curl -s -m 900 $NCREPO/ | sed --silent 's/.*href="nextcloud-\([^"]\+\).zip.asc".*/\1/p' \
+        NCVERSION=$(curl -s -m 900 "$NCREPO"/ | sed --silent 's/.*href="nextcloud-\([^"]\+\).zip.asc".*/\1/p' \
 | sort --version-sort | grep -v "\.0$\|\.1$\|\.2$" | tail -1)
         STABLEVERSION="nextcloud-$NCVERSION"
         print_text_in_color "$IGreen" "$NCVERSION"
@@ -488,24 +550,86 @@ rm "$HTML/$STABLEVERSION.tar.bz2"
 
 # Secure permissions
 download_script STATIC setup_secure_permissions_nextcloud
-bash $SECURE & spinner_loading
+bash "$SECURE" & spinner_loading
+
+# Ask to set a custom username
+if [ -z "$PROVISIONING" ]
+then
+    if yesno_box_no "Nextcloud is about to be installed.\nDo you want to change the standard GUI user '$GUIUSER' to something else?"
+    then
+        while :
+        do
+            GUIUSER=$(input_box_flow "Please type in the name of the Web Admin in Nextcloud.
+\nThe only allowed characters for the username are:
+'a-z', 'A-Z', '0-9', and '_.@-'")
+            if [[ "$GUIUSER" == *" "* ]]
+            then
+                msg_box "Please don't use spaces."
+            # - has to be escaped otherwise it won't work.
+            # Inspired by: https://unix.stackexchange.com/a/498731/433213
+            elif [ "${GUIUSER//[A-Za-z0-9_.\-@]}" ]
+            then
+                msg_box "Allowed characters for the username are:\na-z', 'A-Z', '0-9', and '_.@-'\n\nPlease try again."
+            else
+                break
+            fi
+        done
+        while :
+        do
+            GUIPASS=$(input_box_flow "Please type in the new password for the new Web Admin ($GUIUSER) in Nextcloud.")
+            if [[ "$GUIPASS" == *" "* ]]
+            then
+                msg_box "Please don't use spaces."
+            fi
+            if [ "${GUIPASS//[A-Za-z0-9_.\-@]}" ]
+            then
+                msg_box "Allowed characters for the password are:\na-z', 'A-Z', '0-9', and '_.@-'\n\nPlease try again."
+            else
+                msg_box "The new Web Admin in Nextcloud is now: $GUIUSER\nThe password is set to: $GUIPASS
+This is used when you login to Nextcloud itself, i.e. on the web."
+            break
+            fi
+        done
+    fi
+fi
 
 # Install Nextcloud
-print_text_in_color "$ICyan" "Installing Nextcloud..."
+# NC 29 fix ## TODO: is this needed in coming versions?
+chown www-data:www-data "$NCPATH"/data
+# Normal install
+print_text_in_color "$ICyan" "Installing Nextcloud, it might take a while..."
 cd "$NCPATH"
-nextcloud_occ maintenance:install \
+# Don't use nextcloud_occ here as it takes alooong time.
+# https://github.com/nextcloud/vm/issues/2542#issuecomment-1700406020
+check_command sudo -u www-data php "$NCPATH"/occ maintenance:install \
 --data-dir="$NCDATA" \
 --database=pgsql \
 --database-name=nextcloud_db \
---database-user="$NCUSER" \
+--database-user="$PGDB_USER" \
 --database-pass="$PGDB_PASS" \
---admin-user="$NCUSER" \
---admin-pass="$NCPASS"
-echo
+--admin-user="$GUIUSER" \
+--admin-pass="$GUIPASS"
 print_text_in_color "$ICyan" "Nextcloud version:"
 nextcloud_occ status
 sleep 3
-echo
+
+# Install Redis (distributed cache)
+run_script ADDONS redis-server-ubuntu
+
+# Install smbclient (OS package - no longer built from PECL)
+install_if_not php"$PHPVER"-smbclient
+phpenmod -v "$PHPVER" smbclient
+
+# Install igbinary for PHP (OS package - no longer built from PECL)
+# https://github.com/igbinary/igbinary
+install_if_not php"$PHPVER"-igbinary
+phpenmod -v "$PHPVER" igbinary
+# Set igbinary as session serializer (igbinary.compact_strings is already set in the package .ini)
+{
+echo "# igbinary for PHP"
+echo "session.serialize_handler=igbinary"
+} >> "$PHP_INI"
+restart_webserver
 
 # Prepare cron.php to be run every 5 minutes
 crontab -u www-data -l | { cat; echo "*/5  *  *  *  * php -f $NCPATH/cron.php > /dev/null 2>&1"; } | crontab -u www-data -
@@ -534,10 +658,15 @@ sed -i "s|upload_max_filesize =.*|upload_max_filesize = 1000M|g" "$PHP_INI"
 nextcloud_occ config:system:set log_type --value=file
 nextcloud_occ config:system:set logfile --value="$VMLOGS/nextcloud.log"
 rm -f "$NCDATA/nextcloud.log"
+rm -f "$NCPATH/data/nextcloud.log"
 nextcloud_occ config:system:set loglevel --value=2
 install_and_enable_app admin_audit
 nextcloud_occ config:app:set admin_audit logfile --value="$VMLOGS/audit.log"
 nextcloud_occ config:system:set log.condition apps 0 --value admin_audit
+
+# Set maintenance window for cron
+# https://docs.nextcloud.com/server/29/admin_manual/configuration_server/background_jobs_configuration.html#background-jobs
+nextcloud_occ config:system:set maintenance_window_start --type=integer --value=2
 
 # Set SMTP mail
 nextcloud_occ config:system:set mail_smtpmode --value="smtp"
@@ -563,6 +692,21 @@ nextcloud_occ config:system:set simpleSignUpLink.shown --type=bool --value=false
 # Set chunk_size for files app to 100MB (defaults to 10MB)
 nextcloud_occ config:app:set files max_chunk_size --value="104857600"
 
+# Set product name
+if home_sme_server
+then
+    PRODUCTNAME="Nextcloud HanssonIT Server"
+else
+    PRODUCTNAME="Nextcloud HanssonIT VM"
+fi
+if is_app_installed theming
+then
+    if [ "$(nextcloud_occ_no_check config:app:get theming productName)" != "$PRODUCTNAME" ]
+    then
+        nextcloud_occ config:app:set theming productName --value "$PRODUCTNAME"
+    fi
+fi
+
 # Enable OPCache for PHP
 # https://docs.nextcloud.com/server/14/admin_manual/configuration_server/server_tuning.html#enable-php-opcache
 phpenmod opcache
@@ -570,7 +714,7 @@ phpenmod opcache
 echo "# OPcache settings for Nextcloud"
 echo "opcache.enable=1"
 echo "opcache.enable_cli=1"
-echo "opcache.interned_strings_buffer=8"
+echo "opcache.interned_strings_buffer=$opcache_interned_strings_buffer_value"
 echo "opcache.max_accelerated_files=10000"
 echo "opcache.memory_consumption=256"
 echo "opcache.save_comments=1"
@@ -596,63 +740,13 @@ echo "pgsql.ignore_notice = 0"
 echo "pgsql.log_notice = 0"
 } >> "$PHP_FPM_DIR"/conf.d/20-pdo_pgsql.ini
 
-# Install PECL dependencies
-install_if_not php"$PHPVER"-dev
-
-# Install Redis (distributed cache)
-run_script ADDONS redis-server-ubuntu
-
-# Install smbclient
-# php"$PHPVER"-smbclient does not yet work in PHP 7.4
-install_if_not libsmbclient-dev
-yes no | pecl install smbclient
-if [ ! -f $PHP_MODS_DIR/smbclient.ini ]
-then
-    touch $PHP_MODS_DIR/smbclient.ini
-fi
-if ! grep -qFx extension=smbclient.so $PHP_MODS_DIR/smbclient.ini
-then
-    echo "# PECL smbclient" > $PHP_MODS_DIR/smbclient.ini
-    echo "extension=smbclient.so" >> $PHP_MODS_DIR/smbclient.ini
-    check_command phpenmod -v ALL smbclient
-fi
-
-# Enable igbinary for PHP
-# https://github.com/igbinary/igbinary
-if is_this_installed "php$PHPVER"-dev
-then
-    if ! yes no | pecl install -Z igbinary
-    then
-        msg_box "igbinary PHP module installation failed"
-        exit
-    else
-        print_text_in_color "$IGreen" "igbinary PHP module installation OK!"
-    fi
-{
-echo "# igbinary for PHP"
-echo "session.serialize_handler=igbinary"
-echo "igbinary.compact_strings=On"
-} >> "$PHP_INI"
-    if [ ! -f $PHP_MODS_DIR/igbinary.ini ]
-    then
-        touch $PHP_MODS_DIR/igbinary.ini
-    fi
-    if ! grep -qFx extension=igbinary.so $PHP_MODS_DIR/igbinary.ini
-    then
-        echo "# PECL igbinary" > $PHP_MODS_DIR/igbinary.ini
-        echo "extension=igbinary.so" >> $PHP_MODS_DIR/igbinary.ini
-        check_command phpenmod -v ALL igbinary
-    fi
-restart_webserver
-fi
-
 # Fix https://github.com/nextcloud/vm/issues/714
 print_text_in_color "$ICyan" "Optimizing Nextcloud..."
 yes | nextcloud_occ db:convert-filecache-bigint
 nextcloud_occ db:add-missing-indices
 while [ -z "$CURRENTVERSION" ]
 do
-    CURRENTVERSION=$(sudo -u www-data php $NCPATH/occ status | grep "versionstring" | awk '{print $3}')
+    CURRENTVERSION=$(sudo -u www-data php "$NCPATH"/occ status | grep "versionstring" | awk '{print $3}')
 done
 if [ "${CURRENTVERSION%%.*}" -ge "19" ]
 then
@@ -667,10 +761,10 @@ fi
 install_if_not figlet
 
 # To be able to use snakeoil certs
-install_if_not ssl-cert
+generate_snakeoil_cert
 
 # Generate $HTTP_CONF
-if [ ! -f $SITES_AVAILABLE/$HTTP_CONF ]
+if [ ! -f "$SITES_AVAILABLE"/"$HTTP_CONF" ]
 then
     touch "$SITES_AVAILABLE/$HTTP_CONF"
     cat << HTTP_CREATE > "$SITES_AVAILABLE/$HTTP_CONF"
@@ -678,67 +772,77 @@ then
 
 ### YOUR SERVER ADDRESS ###
 #    ServerAdmin admin@example.com
-#    ServerName example.com
-#    ServerAlias subdomain.example.com
+#    ServerName cloud.example.com
 
 ### SETTINGS ###
     <FilesMatch "\.php$">
         SetHandler "proxy:unix:/run/php/php$PHPVER-fpm.nextcloud.sock|fcgi://localhost"
     </FilesMatch>
 
+    # Logs
+    LogLevel warn
+    CustomLog \${APACHE_LOG_DIR}/access.log combined
+    ErrorLog \${APACHE_LOG_DIR}/error.log
+
+    # Document root folder
     DocumentRoot $NCPATH
 
+    # The Nextcloud folder
     <Directory $NCPATH>
     Options Indexes FollowSymLinks
     AllowOverride All
     Require all granted
     Satisfy Any
+    # This is to include all the Nextcloud rules due to that we use PHP-FPM and .htaccess aren't read
+    Include $NCPATH/.htaccess
+    </Directory>
+
+    # Deny access to your data directory
+    <Directory $NCDATA>
+    Require all denied
+    </Directory>
+
+    # Deny access to the Nextcloud config folder
+    <Directory $NCPATH/config/>
+    Require all denied
     </Directory>
 
     <IfModule mod_dav.c>
     Dav off
     </IfModule>
 
-    <Directory "$NCDATA">
-    # just in case if .htaccess gets disabled
-    Require all denied
-    </Directory>
-
-    # The following lines prevent .htaccess and .htpasswd files from being
-    # viewed by Web clients.
+    # The following lines prevent .htaccess and .htpasswd files from being viewed by Web clients.
     <Files ".ht*">
     Require all denied
     </Files>
 
+    SetEnv HOME $NCPATH
+    SetEnv HTTP_HOME $NCPATH
+
     # Disable HTTP TRACE method.
     TraceEnable off
-
     # Disable HTTP TRACK method.
     RewriteEngine On
     RewriteCond %{REQUEST_METHOD} ^TRACK
     RewriteRule .* - [R=405,L]
 
-    SetEnv HOME $NCPATH
-    SetEnv HTTP_HOME $NCPATH
-
     # Avoid "Sabre\DAV\Exception\BadRequest: expected filesize XXXX got XXXX"
     <IfModule mod_reqtimeout.c>
     RequestReadTimeout body=0
     </IfModule>
-
 </VirtualHost>
 HTTP_CREATE
     print_text_in_color "$IGreen" "$SITES_AVAILABLE/$HTTP_CONF was successfully created."
 fi
 
 # Generate $TLS_CONF
-if [ ! -f $SITES_AVAILABLE/$TLS_CONF ]
+if [ ! -f "$SITES_AVAILABLE"/"$TLS_CONF" ]
 then
     touch "$SITES_AVAILABLE/$TLS_CONF"
     cat << TLS_CREATE > "$SITES_AVAILABLE/$TLS_CONF"
 # <VirtualHost *:80>
 #     RewriteEngine On
-#     RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+#     RewriteRule ^(.*)$ https://%{HTTP_HOST}\$1 [END,NE,R=permanent]
 # </VirtualHost>
 
 <VirtualHost *:443>
@@ -757,7 +861,7 @@ then
     SSLEngine               on
     SSLCompression          off
     SSLProtocol             -all +TLSv1.2 +TLSv1.3
-    SSLCipherSuite          ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384 
+    SSLCipherSuite          ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384
     SSLHonorCipherOrder     off
     SSLSessionTickets       off
     ServerSignature         off
@@ -767,45 +871,56 @@ then
     CustomLog \${APACHE_LOG_DIR}/access.log combined
     ErrorLog \${APACHE_LOG_DIR}/error.log
 
+    # Document root folder
     DocumentRoot $NCPATH
 
+    # The Nextcloud folder
     <Directory $NCPATH>
     Options Indexes FollowSymLinks
     AllowOverride All
     Require all granted
     Satisfy Any
+    # This is to include all the Nextcloud rules due to that we use PHP-FPM and .htaccess aren't read
+    Include $NCPATH/.htaccess
+    </Directory>
+
+    # Deny access to your data directory
+    <Directory $NCDATA>
+    Require all denied
+    </Directory>
+
+    # Deny access to the Nextcloud config folder
+    <Directory $NCPATH/config/>
+    Require all denied
     </Directory>
 
     <IfModule mod_dav.c>
     Dav off
     </IfModule>
 
-    <Directory "$NCDATA">
-    # just in case if .htaccess gets disabled
-    Require all denied
-    </Directory>
-
-    # The following lines prevent .htaccess and .htpasswd files from being
-    # viewed by Web clients.
+    # The following lines prevent .htaccess and .htpasswd files from being viewed by Web clients.
     <Files ".ht*">
     Require all denied
     </Files>
 
+    SetEnv HOME $NCPATH
+    SetEnv HTTP_HOME $NCPATH
+
     # Disable HTTP TRACE method.
     TraceEnable off
-
     # Disable HTTP TRACK method.
     RewriteEngine On
     RewriteCond %{REQUEST_METHOD} ^TRACK
     RewriteRule .* - [R=405,L]
 
-    SetEnv HOME $NCPATH
-    SetEnv HTTP_HOME $NCPATH
-
     # Avoid "Sabre\DAV\Exception\BadRequest: expected filesize XXXX got XXXX"
     <IfModule mod_reqtimeout.c>
     RequestReadTimeout body=0
     </IfModule>
+
+    # Avoid zero byte files (only works in Ubuntu 24.04 -->>)
+    # See https://github.com/nextcloud/server/issues/3056
+    SetEnv proxy-sendcl 1
 
 ### LOCATION OF CERT FILES ###
     SSLCertificateFile /etc/ssl/certs/ssl-cert-snakeoil.pem
@@ -823,20 +938,20 @@ restart_webserver
 
 if [ -n "$PROVISIONING" ]
 then
-    choice="Calendar Contacts IssueTemplate PDFViewer Extract Text Mail Deck Group-Folders"
+    choice="Calendar Contacts PDFViewer Text Mail Deck Group-Folders"
 else
     choice=$(whiptail --title "$TITLE - Install apps or software" --checklist \
 "Automatically configure and install selected apps or software
 $CHECKLIST_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 "Calendar" "" ON \
 "Contacts" "" ON \
-"IssueTemplate" "" ON \
 "PDFViewer" "" ON \
-"Extract" "" ON \
 "Text" "" ON \
 "Mail" "" ON \
 "Deck" "" ON \
-"Group-Folders" "" ON 3>&1 1>&2 2>&3)
+"Collectives" "" ON \
+"Suspicious Login detection" "" ON \
+"Group-Folders" "" OFF 3>&1 1>&2 2>&3)
 fi
 
 case "$choice" in
@@ -846,19 +961,8 @@ case "$choice" in
     *"Contacts"*)
         install_and_enable_app contacts
     ;;&
-    *"IssueTemplate"*)
-        install_and_enable_app issuetemplate
-    ;;&
     *"PDFViewer"*)
         install_and_enable_app files_pdfviewer
-    ;;&
-    *"Extract"*)
-        if install_and_enable_app extract
-        then
-            install_if_not unrar
-            install_if_not p7zip
-            install_if_not p7zip-full
-        fi
     ;;&
     *"Text"*)
         install_and_enable_app text
@@ -868,6 +972,13 @@ case "$choice" in
     ;;&
     *"Deck"*)
         install_and_enable_app deck
+    ;;&
+    *"Collectives"*)
+        install_and_enable_app collectives
+        install_if_not php"$PHPVER"-sqlite3
+    ;;&
+    *"Suspicious Login detection"*)
+        install_and_enable_app suspicios_login
     ;;&
     *"Group-Folders"*)
         install_and_enable_app groupfolders
@@ -881,19 +992,18 @@ apt-get autoremove -y
 apt-get autoclean
 find /root "/home/$UNIXUSER" -type f \( -name '*.sh*' -o -name '*.html*' -o -name '*.tar*' -o -name '*.zip*' \) -delete
 
-# Install virtual kernels for Hyper-V, (and extra for UTF8 kernel module + Collabora and OnlyOffice)
+# Install virtual kernels for Hyper-V, (and extra for UTF8 kernel module + Collabora and EuroOffice)
 # Kernel 5.4
 if ! home_sme_server
 then
     if [ "$SYSVENDOR" == "Microsoft Corporation" ]
     then
         # Hyper-V
-        apt-get install -y --install-recommends \
-        linux-virtual \
-        linux-image-virtual \
-        linux-tools-virtual \
-        linux-cloud-tools-virtual \
-        linux-azure
+        install_if_not linux-virtual
+        install_if_not linux-image-virtual
+        install_if_not linux-tools-virtual
+        install_if_not linux-cloud-tools-virtual
+        install_if_not linux-azure
         # linux-image-extra-virtual only needed for AUFS driver with Docker
     fi
 fi
@@ -923,21 +1033,24 @@ then
 fi
 
 # Set secure permissions final (./data/.htaccess has wrong permissions otherwise)
-bash $SECURE & spinner_loading
+bash "$SECURE" & spinner_loading
 
 # Put IP address in /etc/issue (shown before the login)
 if [ -f /etc/issue ]
 then
-    echo "\4" >> /etc/issue
+   printf '%s\n' "\4" >> /etc/issue
 fi
 
 # Fix Realtek on PN51
 if asuspn51
 then
-    # Upgrade Realtek drivers
-    print_text_in_color "$ICyan" "Upgrading Realtek firmware..."
-    curl_to_dir https://raw.githubusercontent.com/nextcloud/vm/master/network/asusnuc pn51.sh "$SCRIPTS"
-    bash "$SCRIPTS"/pn51.sh
+    if ! version "$LATEST_VERSION" "$DISTRO" "$SUPPORTED_VERSION_MAX"
+    then
+        # Upgrade Realtek drivers
+        print_text_in_color "$ICyan" "Upgrading Realtek firmware..."
+        curl_to_dir https://raw.githubusercontent.com/nextcloud/vm/main/network/asusnuc pn51.sh "$SCRIPTS"
+        bash "$SCRIPTS"/pn51.sh
+    fi
 fi
 
 # Update if it's the Home/SME Server
@@ -968,7 +1081,6 @@ download_script STATIC history
 download_script NETWORK static_ip
 # Moved from the startup script 2021-01-04
 download_script LETS_ENC activate-tls
-download_script STATIC temporary-fix
 download_script STATIC update
 download_script STATIC setup_secure_permissions_nextcloud
 download_script STATIC change_db_pass
@@ -994,7 +1106,7 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 # Reboot
 if [ -z "$PROVISIONING" ]
 then
-    msg_box "Installation almost done, system will reboot when you hit OK. 
+    msg_box "Installation almost done, system will reboot when you hit OK.
 
 After reboot, please login to run the setup script."
 fi

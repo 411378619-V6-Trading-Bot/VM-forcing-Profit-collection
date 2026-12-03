@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Collabora (Integrated)"
 SCRIPT_EXPLAINER="This script will install the integrated Collabora Office Server"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Get all needed variables from the library
 nc_update
@@ -46,11 +46,11 @@ then
     remove_collabora_docker
 fi
 
-# Check if Onlyoffice is installed and remove every trace of it
-if does_this_docker_exist 'onlyoffice/documentserver'
+# Check if EuroOffice (or the legacy OnlyOffice) is installed and remove every trace of it
+if does_this_docker_exist 'ghcr.io/euro-office/documentserver' || does_this_docker_exist 'onlyoffice/documentserver'
 then
-    # Removal
-    remove_onlyoffice_docker
+    # Removal (also cleans up a legacy OnlyOffice install)
+    remove_eurooffice_docker
 fi
 
 # Remove all office apps

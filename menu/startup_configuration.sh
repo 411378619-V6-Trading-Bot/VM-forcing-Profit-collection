@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Startup Configuration Menu"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -37,6 +37,13 @@ else
 fi
 
 # Get the correct apt-mirror
+# Handle several sources
+FIND_SOURCES="$(find /etc/apt/ -type f -name "*sources*")"
+for source in $FIND_SOURCES
+do
+  REPO=$(grep "URIs:" "$source" | grep http | awk '{print $2}' | head -1)
+done
+# Check if it matches
 if [ "$REPO" = 'http://archive.ubuntu.com/ubuntu' ]
 then
     MIRROR_SWITCH="ON"
@@ -59,7 +66,7 @@ choice=$(whiptail --title "$TITLE" --checklist \
 $CHECKLIST_GUIDE\n\n$RUN_LATER_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 "Keyboard Layout" "(Change the keyboard layout from '$KEYBOARD_LAYOUT')" "$KEYBOARD_LAYOUT_SWITCH" \
 "Timezone" "(Change the timezone from $(cat /etc/timezone))" "$TIMEZONE_SWITCH" \
-"Locate Mirror" "(Change the apt-mirror from $REPO)" OFF 3>&1 1>&2 2>&3)
+"Locate Mirror" "(Change the apt repo for better download performance)" "$MIRROR_SWITCH" 3>&1 1>&2 2>&3)
 
 case "$choice" in
     *"Keyboard Layout"*)
@@ -112,15 +119,8 @@ the server will be rebooted. After the reboot, please login as usual and run thi
     ;;&
     *"Locate Mirror"*)
         SUBTITLE="apt-mirror"
-        msg_box "Current apt-mirror is $REPO" "$SUBTITLE"
-        if ! yesno_box_yes "Do you want to change the apt-mirror?" "$SUBTITLE"
-        then
-            print_text_in_color "$ICyan" "Not changing the apt-mirror..."
-            sleep 1
-        else
-           print_text_in_color "$ICyan" "Downloading the Locate Mirror script..."
-           run_script ADDONS locate_mirror
-        fi
+        print_text_in_color "$ICyan" "Downloading the Locate Mirror script..."
+        run_script ADDONS locate_mirror
     ;;&
     *)
     ;;

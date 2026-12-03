@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="Firewall"
 SCRIPT_EXPLAINER="This script helps setting up a firewall for your NcVM."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -54,9 +54,9 @@ ufw allow https comment https
 print_text_in_color "$ICyan" "UPnP"
 ufw allow proto udp from 192.168.0.0/16 comment UPnP
 
-# Adminer
-print_text_in_color "$ICyan" "Allow Adminer"
-ufw allow 9443/tcp comment Adminer
+# AdminNeo
+print_text_in_color "$ICyan" "Allow AdminNeo"
+ufw allow 9443/tcp comment AdminNeo
 
 # Netdata
 print_text_in_color "$ICyan" "Allow Netdata"
@@ -86,20 +86,31 @@ then
     ufw allow samba comment Samba
 fi
 
-# Pi-hole
-if pihole &>/dev/null
+# Pi-hole. Port 53 is published by the container, which docker opens in the
+# nat table before ufw, hence only the proxy port needs a rule.
+if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^pihole$"
 then
     print_text_in_color "$ICyan" "Allow Pi-hole"
-    ufw allow 53/tcp comment 'Pi-hole TCP'
-    ufw allow 53/udp comment 'Pi-hole UDP'
     ufw allow 8094/tcp comment 'Pi-hole Web'
+    # unbound runs on the host and is reached via the docker bridge,
+    # which does hit the INPUT chain and hence needs a rule
+    if [ -f /etc/unbound/unbound.conf.d/pi-hole.conf ]
+    then
+        DOCKER_GATEWAY="$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null)"
+        if [ -z "$DOCKER_GATEWAY" ]
+        then
+            DOCKER_GATEWAY=172.17.0.1
+        fi
+        ufw allow in on docker0 to "$DOCKER_GATEWAY" port 5335 comment 'Pi-hole unbound'
+    fi
 fi
 
-# PiVPN
-if pivpn &>/dev/null
+# WireGuard
+# The VPN port is published by the container, see the Pi-hole comment above
+if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^wg-easy$"
 then
-    print_text_in_color "$ICyan" "Allow PiVPN"
-    ufw allow 51820/udp comment 'PiVPN'
+    print_text_in_color "$ICyan" "Allow WireGuard"
+    ufw allow 51822/tcp comment 'WireGuard Web'
 fi
 
 # Plex
@@ -109,6 +120,16 @@ then
     for port in 32400/tcp 3005/tcp 8324/tcp 32469/tcp 1900/udp 32410/udp 32412/udp 32413/udp 32414/udp
     do
         ufw allow "$port" comment "Plex $port"
+    done
+fi
+
+# Jellyfin
+if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^jellyfin$"
+then
+    print_text_in_color "$ICyan" "Allow Jellyfin"
+    for port in 8096/tcp 8920/tcp 1900/udp 7359/udp
+    do
+        ufw allow "$port" comment "Jellyfin $port"
     done
 fi
 

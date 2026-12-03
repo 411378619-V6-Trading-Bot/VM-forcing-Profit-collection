@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="ClamAV"
@@ -8,7 +8,7 @@ SCRIPT_EXPLAINER="This script installs the open-source antivirus-software ClamAV
 and configures Nextcloud to detect infected files already during the upload.
 At the end of the script, you will be able to choose to set up a weekly full scan of all files."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -51,8 +51,9 @@ ram_check 3 "ClamAV"
 cpu_check 2 "ClamAV"
 
 # Install needed tools
-apt-get update -q4 & spinner_loading
-apt-get install clamav clamav-freshclam clamav-daemon -y
+install_if_not clamav
+install_if_not clamav-freshclam
+install_if_not clamav-daemon
 
 # stop freshclam and update the database
 check_command systemctl stop clamav-freshclam
@@ -71,14 +72,14 @@ check_command systemctl restart clamav-daemon
 
 print_text_in_color "$ICyan" "Waiting for ClamAV daemon to start up. This can take a while... (max 60s)"
 counter=0
-while ! [ -a "/var/run/clamav/clamd.ctl" ] && [ "$counter" -lt 12 ]
+while ! [ -e "/var/run/clamav/clamd.ctl" ] && [ "$counter" -lt 12 ]
 do
     countdown "Waiting for ClamAV to start..." "10"
     ((counter++))
 done
 
 # Check if clamd exists now
-if ! [ -a "/var/run/clamav/clamd.ctl" ]
+if ! [ -e "/var/run/clamav/clamd.ctl" ]
 then
     msg_box "Failed to start the ClamAV daemon.
 Please report this to $ISSUES"
@@ -100,7 +101,7 @@ install_and_enable_app files_antivirus
 nextcloud_occ config:app:set files_antivirus av_mode --value="socket"
 nextcloud_occ config:app:set files_antivirus av_socket --value="/var/run/clamav/clamd.ctl"
 nextcloud_occ config:app:set files_antivirus av_stream_max_length --value="1048576000"
-nextcloud_occ config:app:set files_antivirus av_max_file_size --value="-1"
+nextcloud_occ config:app:set files_antivirus av_max_file_size --value="1048576000"
 nextcloud_occ config:app:set files_antivirus av_infected_action --value="only_log"
 
 # Create av notification script
@@ -197,9 +198,9 @@ esac
 cat << CLAMAV_REPORT > "$SCRIPTS"/clamav-fullscan.sh
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Variables/arrays
 FULLSCAN_DONE=""
@@ -244,6 +245,11 @@ fi
 
 INFECTED_FILES_LOG="\$(sed -n '/----------- SCAN SUMMARY -----------/,\$p' $VMLOGS/clamav-fullscan.log)"
 INFECTED_FILES="\$(grep 'FOUND$' $VMLOGS/clamav-fullscan.log)"
+
+if [ -z "$INFECTED_FILES" ]
+then
+    INFECTED_FILES="No infected files found"
+fi
 
 # Send notification
 if ! send_mail "Your weekly full-scan ClamAV report" "\$INFECTED_FILES_LOG\n

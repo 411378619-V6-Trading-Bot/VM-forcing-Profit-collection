@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Automatic Updates"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
-SCRIPT_EXPLAINER="This option will update your server every week on Saturdays at $AUT_UPDATES_TIME:00.
+source /var/scripts/fetch_lib.sh
+SCRIPT_EXPLAINER="This option will update your server once every month on Saturdays at $AUT_UPDATES_TIME:00.
 The update will run the built in script '$SCRIPTS/update.sh' which will update both the server packages and Nextcloud itself.\n
 You can read more about it here: https://www.techandme.se/nextcloud-update-is-now-fully-automated/
 Please keep in mind that automatic updates might fail, which is why it's \
@@ -22,7 +22,7 @@ debug_mode
 root_check
 
 # Check if automatic updates are already installed
-if ! crontab -u root -l | grep -q "$SCRIPTS/update.sh"
+if ! crontab -u root -l | grep -q "$SCRIPTS/update.sh" && ! grep -r shutdown "$SCRIPTS/update.sh"
 then
     # Ask for installing
     install_popup "$SCRIPT_NAME"
@@ -39,13 +39,13 @@ fi
 
 # Install automatic updates
 mkdir -p "$VMLOGS"/updates
-crontab -u root -l | { cat; echo "0 $AUT_UPDATES_TIME * * 6 $SCRIPTS/update.sh minor >> $VMLOGS/updates/update-\$(date +\%Y-\%m-\%d_\%H:\%M).log 2>&1"; } | crontab -u root -
+crontab -u root -l | { cat; echo "0 $AUT_UPDATES_TIME * 1-12 6 $SCRIPTS/update.sh minor >> $VMLOGS/updates/update-\$(date +\%Y-\%m-\%d_\%H:\%M).log 2>&1"; } | crontab -u root -
 if yesno_box_yes "Do you want to reboot your server after every update? *recommended*"
 then
-    sed -i "s|exit|/sbin/shutdown -r +1|g" "$SCRIPTS"/update.sh
+    sed -i '$ s|^exit$|/sbin/shutdown -r +10|' "$SCRIPTS"/update.sh
     echo "exit" >> "$SCRIPTS"/update.sh
 fi
 
-msg_box "Please remember to keep backups in case something goes wrong, as you never know."
+msg_box "Please remember to keep backups in case something would go wrong!"
 
 exit

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 # Implements this way of doing it: https://askubuntu.com/a/1281319
 
@@ -11,7 +11,7 @@ true
 SCRIPT_NAME="PN51 Network Drivers"
 SCRIPT_EXPLAINER="This installs the correct drivers for the 2.5GB LAN card in the PN51 ASUS"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -33,8 +33,10 @@ install_if_not build-essential
 install_if_not dkms
 
 INSTALLDIR="$SCRIPTS/PN51"
-OLDRVERSION="9.005.06"
-RVERSION="9.005.06"
+OLDRVERSION=( 9.005.06 9.006.04 9.007.01 9.008.00 9.009.00 9.009.01 9.010.01)
+# Add old versions with a single space inside the variable above.
+RVERSION="9.011.00"
+# Before changing the RVERSION here, please download it to the repo first.
 
 # Make sure the installation directory exist
 mkdir -p "$INSTALLDIR"
@@ -44,56 +46,49 @@ mkdir -p "$INSTALLDIR"
 print_text_in_color "$ICyan" "Checking for newer version of firmware..."
 if ! curl -k -s https://www.realtek.com/en/component/zoo/category/network-interface-controllers-10-100-1000m-gigabit-ethernet-pci-express-software | grep "$RVERSION" >/dev/null
 then
-    msg_box "It seems like there's a newer version of the Realtek Driver for the LAN network card.
-
-Please report this to $ISSUES including this link:
-https://www.realtek.com/en/component/zoo/category/network-interface-controllers-10-100-1000m-gigabit-ethernet-pci-express-software
-
-Thanks!"
+    print_text_in_color "$ICyan" "Newer firmware for your Realtek card available. Please check here for upgrading: https://github.com/awesometic/realtek-r8125-dkms"
 fi
 
 # Download the driver before it's removed (no internet when it's removed)
 if [ ! -f "$INSTALLDIR"/r8125-"$RVERSION".tar.bz2 ]
 then
-    curl_to_dir https://github.com/nextcloud/vm/raw/master/network/asusnuc r8125-"$RVERSION".tar.bz2 "$INSTALLDIR"
+    curl_to_dir https://github.com/nextcloud/vm/raw/main/network/asusnuc r8125-"$RVERSION".tar.bz2 "$INSTALLDIR"
 fi
 
-new_version() {
-# Ask to update to a newer version
-if [ -n "$(check_command dkms status)" ]
-then
-    if ! yesno_box_no "The Realtek 2.5G driver is already installed, would you like to update to the latest version?"
-    then
-        exit
-    else
-        check_command dkms remove r8125/"$OLDRVERSION" --all
-        rm -rf /usr/src/r8125"$OLDRVERSION"/
-        if [ -z "$(check_command dkms status)" ]
-        then
-            print_text_in_color "$ICyan" "Firmware version $OLDRVERSION successfully purged!"
-        fi
-    fi
-fi
-}
-
-stay_at_current() {
+# Install latest driver
 STATUS="$(check_command dkms status)"
 if [ -n "$STATUS" ]
 then
-    if echo "$STATUS" | grep "$RVERSION" &> /dev/null
+    if echo "$STATUS" | grep "$RVERSION"
     then
         print_text_in_color "$ICyan" "The Realtek 2.5G driver (version $RVERSION) is already installed."
         exit
+    else
+        if ! yesno_box_no "The Realtek 2.5G driver is already installed, would you like to update to the latest version?"
+        then
+            exit
+        else
+            # Check which of the old versions that are installed
+            for version in "${OLDRVERSION[@]}"
+            do
+                if echo "$STATUS" | grep "$version" 2>&1 /dev/null
+                then
+                    # Remove installed $OLDRVERSION
+                    check_command dkms remove r8125/"$version" --all
+                    rm -rf /usr/src/r8125"$version"/
+                    # Check if it's removed
+                    if [ -z "$(check_command dkms status)" ]
+                    then
+                        print_text_in_color "$IGreen" "Firmware version $version successfully purged!"
+                    else
+                        print_text_in_color "$IRed" "Firmware version $version could not be found! Please report this to $ISSUES"
+                        exit 1
+                    fi
+                fi
+            done
+        fi
     fi
 fi
-}
-
-# Update to new version or stay at current
-# Before upgrading to bew version, fix all variables and download the newest version to the VM repo here: 
-# https://github.com/nextcloud/vm/tree/master/network/asusnuc
-#
-#new_version
-stay_at_current
 
 # Extract the driver
 if [ ! -d "$INSTALLDIR"/r8125-"$RVERSION" ]

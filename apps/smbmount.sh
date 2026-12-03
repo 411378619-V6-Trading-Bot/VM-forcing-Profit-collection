@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -8,7 +8,7 @@ SCRIPT_NAME="SMB Mount"
 SCRIPT_EXPLAINER="This script automates mounting SMB-shares locally in your \
 system and adds them automatically as external storage to your Nextcloud."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -77,7 +77,7 @@ then
     msg_box "All $MAX_COUNT slots are occupied. No mounting slots available. Please delete one of the SMB-mounts.
 If you really want to mount more, you can simply download the smb-mount script \
 directly and edit the variable 'MAX_COUNT' to a higher value than $MAX_COUNT by running:
-'curl -sLO https://raw.githubusercontent.com/nextcloud/vm/master/apps/smbmount.sh' # Download the script
+'curl -sLO https://raw.githubusercontent.com/nextcloud/vm/main/apps/smbmount.sh' # Download the script
 'nano smbmount.sh' # Edit MAX_COUNT=$MAX_COUNT to your likings and save the file
 'sudo bash smbmount.sh' # Execute the script." "$SUBTITLE"
     return
@@ -147,7 +147,7 @@ $MENU_GUIDE\n$RUN_LATER_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
                     print_text_in_color "$ICyan" "Using for backups..."
                     umount "$SMBSHARES/$count"
                     sed -i "/$SMBSHARES_SED\/$count /d" /etc/fstab
-                    echo "$SERVER_SHARE_NAME $SMBSHARES/$count cifs credentials=$SMB_CREDENTIALS/SMB$count,uid=root,gid=root,file_mode=0600,dir_mode=0600,nounix,noserverino,cache=none,nofail,noauto 0 0" >> /etc/fstab
+                    echo "$SERVER_SHARE_NAME $SMBSHARES/$count cifs credentials=$SMB_CREDENTIALS/SMB$count,uid=root,gid=root,file_mode=0600,dir_mode=0600,nounix,noserverino,cache=none,nofail 0 0" >> /etc/fstab
                     unset SMB_USER && unset SMB_PASSWORD
                     sleep 1
                     msg_box "The backup mount was successfully created!"
@@ -331,7 +331,7 @@ If you choose 'yes', we will install a needed PHP-plugin, the files_inotify app 
 Please note, that this will need around 1 KB additional RAM per folder.
 We will set the max folder variable to 524288 which will be around \
 500 MB of additionally needed RAM if you have so many folders.
-If you have more folders, you will need to raise this value manually inside '/etc/sysctl.conf'.
+If you have more folders, you will need to raise this value manually inside '/etc/sysctl.d/90-inotify.conf'.
 Please also note, that this max folder variable counts for \
 all external storages for which the inotify option gets activated.
 We please you to do the math yourself if the number is high enough for your setup."
@@ -340,32 +340,51 @@ We please you to do the math yourself if the number is high enough for your setu
             fi
 
             # Install the inotify PHP extension
-            # https://github.com/icewind1991/files_inotify/blob/master/README.md
-            if ! pecl list | grep -q inotify
-            then 
-                print_text_in_color "$ICyan" "Installing the PHP inotify extension..."
-                yes no | pecl install inotify
-                local INOTIFY_INSTALL=1
-            fi
-            if [ ! -f $PHP_MODS_DIR/inotify.ini ]
+            # https://github.com/icewind1991/files_inotify/blob/main/README.md
+            # Get installed php version
+            check_php
+            if apt-cache show php"$PHPVER"-inotify >/dev/null 2>&1
             then
-                touch $PHP_MODS_DIR/inotify.ini
-            fi
-            if ! grep -qFx extension=inotify.so $PHP_MODS_DIR/inotify.ini
-            then
-                echo "# PECL inotify" > $PHP_MODS_DIR/inotify.ini
-                echo "extension=inotify.so" >> $PHP_MODS_DIR/inotify.ini
+                # Available as OS package (Ubuntu 25.10 and later, e.g. php8.5-inotify on 26.04)
+                # https://github.com/nextcloud/vm/issues/2827
+                if ! is_this_installed php"$PHPVER"-inotify
+                then
+                    print_text_in_color "$ICyan" "Installing the PHP inotify extension..."
+                    install_if_not php"$PHPVER"-inotify
+                    local INOTIFY_INSTALL=1
+                fi
                 check_command phpenmod -v ALL inotify
+            else
+                # Not packaged on Ubuntu 24.04 - build it with PECL instead
+                # php-dev is needed for the build (the update script removes it when no PECL packages remain)
+                install_if_not php"$PHPVER"-dev
+                if ! pecl list | grep -q inotify
+                then
+                    print_text_in_color "$ICyan" "Installing the PHP inotify extension..."
+                    yes no | pecl install inotify
+                    local INOTIFY_INSTALL=1
+                fi
+                # Enable Inotify
+                if [ ! -f "$PHP_MODS_DIR"/inotify.ini ]
+                then
+                    touch "$PHP_MODS_DIR"/inotify.ini
+                fi
+                if ! grep -qFx extension=inotify.so "$PHP_MODS_DIR"/inotify.ini
+                then
+                    echo "# PECL inotify" > "$PHP_MODS_DIR"/inotify.ini
+                    echo "extension=inotify.so" >> "$PHP_MODS_DIR"/inotify.ini
+                    check_command phpenmod -v ALL inotify
+                fi
             fi
 
             # Set fs.inotify.max_user_watches to 524288
             # https://unix.stackexchange.com/questions/13751/kernel-inotify-watch-limit-reached
             # https://github.com/guard/listen/wiki/Increasing-the-amount-of-inotify-watchers
-            if ! grep -q "fs.inotify.max_user_watches" /etc/sysctl.conf
+            if ! grep -qs "fs.inotify.max_user_watches" /etc/sysctl.d/90-inotify.conf
             then
                 print_text_in_color "$ICyan" "Setting the max folder variable to 524288..."
-                echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.conf
-                sudo sysctl -p
+                echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-inotify.conf
+                sudo sysctl -p /etc/sysctl.d/90-inotify.conf
             fi
 
             # Create syslog for files_inotify
@@ -405,9 +424,14 @@ files_inotify app and set up the cronjob for this external storage."
                 nextcloud_occ_no_check app:enable files_inotify
             fi
 
-            # Add crontab for this external storage
+            # Download script
+            download_script ADDONS notify-crontab
+            chmod +x "$SCRIPTS"/notify-crontab.sh
+            chown root:root "$SCRIPTS"/notify-crontab.sh
+
+            # Add crontab
             print_text_in_color "$ICyan" "Generating crontab..."
-            crontab -u www-data -l | { cat; echo "@reboot sleep 20 && php -f $NCPATH/occ files_external:notify -v $MOUNT_ID >> $VMLOGS/files_inotify.log"; } | crontab -u www-data -
+            crontab -u root -l | { cat; echo "@reboot $SCRIPTS/notify-crontab.sh $MOUNT_ID"; } | crontab -u root -
 
             # Run the command in a subshell and don't exit if the smbmount script exits
             nohup sudo -u www-data php "$NCPATH"/occ files_external:notify -v "$MOUNT_ID" >> $VMLOGS/files_inotify.log &

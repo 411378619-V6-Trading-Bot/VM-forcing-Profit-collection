@@ -1,4 +1,10 @@
 #!/bin/bash
+
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
+# GNU General Public License v3.0
+# https://github.com/nextcloud/vm/blob/main/LICENSE
+
+# shellcheck disable=SC2034
 true
 # see https://github.com/koalaman/shellcheck/wiki/Directive
 
@@ -6,15 +12,14 @@ true
 
 # Dirs
 SCRIPTS=/var/scripts
-NCPATH=/var/www/nextcloud
 HTML=/var/www
+NCPATH="$HTML"/nextcloud
 POOLNAME=ncdata
 NCDATA=/mnt/"$POOLNAME"
 SNAPDIR=/var/snap/spreedme
 GPGDIR=/tmp/gpg
 SHA256_DIR=/tmp/sha256
 BACKUP=/mnt/NCBACKUP
-RORDIR=/opt/es/
 NC_APPS_PATH=$NCPATH/apps
 VMLOGS=/var/log/nextcloud
 
@@ -32,17 +37,16 @@ gen_passwd() {
 
 # Ubuntu OS
 DISTRO=$(lsb_release -sr)
+CODENAME=$(lsb_release -sc)
 KEYBOARD_LAYOUT=$(localectl status | grep "Layout" | awk '{print $3}')
 # Hypervisor
-# HYPERVISOR=$(dmesg --notime | grep -i hypervisor | cut -d ':' -f2 | head -1 | tr -d ' ') TODO
+###  TODO ### HYPERVISOR=$(dmesg --notime | grep -i hypervisor | cut -d ':' -f2 | head -1 | tr -d ' ')
 SYSVENDOR=$(cat /sys/devices/virtual/dmi/id/sys_vendor)
 # Network
 IFACE=$(ip r | grep "default via" | awk '{print $5}')
 IFACE2=$(ip -o link show | awk '{print $2,$9}' | grep 'UP' | cut -d ':' -f 1)
-REPO=$(grep "^deb " /etc/apt/sources.list | grep http | awk '{print $2}' | head -1)
 ADDRESS=$(hostname -I | cut -d ' ' -f 1)
-# WANIP4=$(dig +short myip.opendns.com @resolver1.opendns.com) # as an alternative
-WANIP4=$(curl -s -k -m 5 https://ipv4bot.whatismyipaddress.com)
+WANIP4=$(curl -s -k -m 5 -4 https://api64.ipify.org)
 INTERFACES="/etc/netplan/nextcloud.yaml"
 GATEWAY=$(ip route | grep default | awk '{print $3}')
 # Internet DNS required when a check needs to be made to a server outside the home/SME
@@ -50,7 +54,8 @@ INTERNET_DNS="9.9.9.9"
 # Default Quad9 DNS servers, overwritten by the systemd global DNS defined servers, if set
 DNS1="9.9.9.9"
 DNS2="149.112.112.112"
-NONO_PORTS=(22 25 53 80 443 1024 3012 3306 5178 5179 5432 7867 7983 8983 10000 8081 8443 9443)
+NONO_PORTS=(22 25 53 80 443 1024 3012 3306 5178 5179 5432 7867 7983 8094 8573 8983 10000 8081 8443 9443 9000 9980 9090 9200 9600 1234 51820 51821 51822)
+# 9000 9980 9090 9200 9600 1234 are local docker ports, don't remember if they are needed here or not.
 use_global_systemd_dns() {
 if [ -f "/etc/systemd/resolved.conf" ]
 then
@@ -81,23 +86,23 @@ Confirm by pressing [ENTER]. Cancel by pressing [ESC]."
 MENU_GUIDE="Navigate with the [ARROW] keys and confirm by pressing [ENTER]. Cancel by pressing [ESC]."
 RUN_LATER_GUIDE="You can view this script later by running 'sudo bash $SCRIPTS/menu.sh'."
 # Repo
-GITHUB_REPO="https://raw.githubusercontent.com/nextcloud/vm/master"
+GITHUB_REPO="https://raw.githubusercontent.com/nextcloud/vm/main"
 STATIC="$GITHUB_REPO/static"
 LETS_ENC="$GITHUB_REPO/lets-encrypt"
 APP="$GITHUB_REPO/apps"
 OLD="$GITHUB_REPO/old"
 ADDONS="$GITHUB_REPO/addons"
+DESEC="$GITHUB_REPO/addons/deSEC"
 MENU="$GITHUB_REPO/menu"
 DISK="$GITHUB_REPO/disk"
 NETWORK="$GITHUB_REPO/network"
 VAGRANT_DIR="$GITHUB_REPO/vagrant"
 NOT_SUPPORTED_FOLDER="$GITHUB_REPO/not-supported"
-GEOBLOCKDAT="$GITHUB_REPO/geoblockdat"
 NCREPO="https://download.nextcloud.com/server/releases"
 ISSUES="https://github.com/nextcloud/vm/issues"
 # User information
-NCPASS=nextcloud
-NCUSER=ncadmin
+GUIUSER=ncadmin
+GUIPASS=nextcloud
 UNIXUSER=$SUDO_USER
 UNIXUSER_PROFILE="/home/$UNIXUSER/.bash_profile"
 ROOT_PROFILE="/root/.bash_profile"
@@ -106,28 +111,37 @@ BITWARDEN_USER=bitwarden
 BITWARDEN_HOME=/home/"$BITWARDEN_USER"
 # Database
 SHUF=$(shuf -i 25-29 -n 1)
+PGDB_USER=nextcloud_db_user
 PGDB_PASS=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
 NEWPGPASS=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
 ncdb() {
-    NCCONFIGDB=$(grep "dbname" $NCPATH/config/config.php | awk '{print $3}' | sed "s/[',]//g")
+    NCDB=$(grep "dbname" $NCPATH/config/config.php | awk '{print $3}' | sed "s/[',]//g")
+    NCDBPASS=$(grep "dbpassword" $NCPATH/config/config.php | awk '{print $3}' | sed "s/[',]//g")
+    NCDBUSER=$(grep "dbuser" $NCPATH/config/config.php | awk '{print $3}' | sed "s/[',]//g")
+    NCDBTYPE=$(grep "dbtype" /var/www/nextcloud/config/config.php | awk '{print $3}' | sed "s/[',]//g")
+    NCDBHOST=$(grep "dbhost" /var/www/nextcloud/config/config.php | awk '{print $3}' | sed "s/[',]//g")
 }
-[ -n "$NCDB" ] && ncdb # TODO: remove this line someday
-ncdbpass() {
-    NCCONFIGDBPASS=$(grep "dbpassword" $NCPATH/config/config.php | awk '{print $3}' | sed "s/[',]//g")
-}
-[ -n "$NCDBPASS" ] && ncdbpass # TODO: remove this line someday
 # Path to specific files
 SECURE="$SCRIPTS/setup_secure_permissions_nextcloud.sh"
 # Nextcloud version
 nc_update() {
-    CURRENTVERSION=$(sudo -u www-data php $NCPATH/occ status | grep "versionstring" | awk '{print $3}')
+    CURRENTVERSION=$(sudo -u www-data php $NCPATH/occ status 2>/dev/null | grep "versionstring" | awk '{print $3}')
+    # Fallback: read version directly from version.php if occ fails (e.g. PHP extension not loaded)
+    if [ -z "$CURRENTVERSION" ]
+    then
+        CURRENTVERSION=$(grep "OC_VersionString" "$NCPATH"/version.php 2>/dev/null | awk -F "'" '{print $2}')
+    fi
     NCVERSION=$(curl -s -m 900 $NCREPO/ | sed --silent 's/.*href="nextcloud-\([^"]\+\).zip.asc".*/\1/p' | sort --version-sort | tail -1)
     STABLEVERSION="nextcloud-$NCVERSION"
     NCMAJOR="${NCVERSION%%.*}"
+    CURRENTMAJOR="${CURRENTVERSION%%.*}"
     NCBAD=$((NCMAJOR-2))
     NCNEXT="$((${CURRENTVERSION%%.*}+1))"
 }
-[ -n "$NC_UPDATE" ] && nc_update # TODO: remove this line someday
+maxmind_geoip() {
+    # shellcheck source=/dev/null
+    source <(curl -sL https://shortio.hanssonit.se/t3vm7ro4CP)
+}
 # Set the hour for automatic updates. This would be 18:00 as only the hour is configurable.
 AUT_UPDATES_TIME="18"
 # Keys
@@ -143,17 +157,49 @@ HTTP_CONF="nextcloud_http_domain_self_signed.conf"
 # Collabora App
 HTTPS_CONF="$SITES_AVAILABLE/$SUBDOMAIN.conf"
 HTTP2_CONF="/etc/apache2/mods-available/http2.conf"
+# GeoBlock
+GEOBLOCK_MOD_CONF="/etc/apache2/conf-available/geoblock.conf"
+GEOBLOCK_MOD="/etc/apache2/mods-available/maxminddb.load"
+GEOBLOCK_DIR="/usr/share/GeoIP"
+# Supported Ubuntu range — single source of truth. Bump these on the next OS upgrade.
+SUPPORTED_VERSION_MIN=24.04
+SUPPORTED_VERSION_MAX=26.04.10
+# Latest release without the trailing point version (e.g. 26.04.10 -> 26.04)
+LATEST_VERSION="${SUPPORTED_VERSION_MAX%.*}"
+SUPPORTED_CODENAMES=(noble resolute)
 # PHP-FPM
-PHPVER=7.4
+PHPVER=8.5
 PHP_FPM_DIR=/etc/php/$PHPVER/fpm
 PHP_INI=$PHP_FPM_DIR/php.ini
 PHP_POOL_DIR=$PHP_FPM_DIR/pool.d
 PHP_MODS_DIR=/etc/php/"$PHPVER"/mods-available
+opcache_interned_strings_buffer_value=24
 # Notify push
 NOTIFY_PUSH_SERVICE_PATH="/etc/systemd/system/notify_push.service"
-# Adminer
-ADMINERDIR=/usr/share/adminer
-ADMINER_CONF="$SITES_AVAILABLE/adminer.conf"
+# AdminNeo
+ADMINNEODIR=/usr/share/adminneo
+ADMINNEO_CONF="$SITES_AVAILABLE/adminneo.conf"
+ADMINNEO_CONF_PLUGIN="$ADMINNEODIR/extra_plugins.php"
+# Legacy Adminer references kept for cleanup purposes
+LEGACY_ADMINER_CONF="$SITES_AVAILABLE/adminer.conf"
+LEGACY_ADMINER_CONF_ENABLED="/etc/apache2/sites-enabled/adminer.conf"
+LEGACY_ADMINERDIR=/usr/share/adminer
+# Get latest AdminNeo version dynamically from GitHub releases
+get_adminneo_version() {
+    local version
+    version=$(curl -s -m 30 "https://api.github.com/repos/adminneo-org/adminneo/releases/latest" | grep -oP '"tag_name":\s*"v\K[^"]+')
+    
+    # Validate version format (X.X.X)
+    if echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'
+    then
+        echo "$version"
+    else
+        # Fallback to known stable version
+        echo "5.1.1"
+    fi
+}
+ADMINNEO_VERSION=$(get_adminneo_version)
+ADMINNEO_DOWNLOAD_URL="https://www.adminneo.org/files/${ADMINNEO_VERSION}/pgsql_en_default/adminneo-${ADMINNEO_VERSION}.php"
 # Redis
 REDIS_CONF=/etc/redis/redis.conf
 REDIS_SOCK=/var/run/redis/redis-server.sock
@@ -162,26 +208,114 @@ REDIS_PASS=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
 SPAMHAUS=/etc/spamhaus.wl
 ENVASIVE=/etc/apache2/mods-available/mod-evasive.load
 APACHE2=/etc/apache2/apache2.conf
+# runlike gets docker.sock access and its output is run as root, so pin it to a digest
+RUNLIKE_IMAGE="assaflavie/runlike:2.0.0@sha256:90b74fceea77502052583be3592cc29bfe6e56d74a6269df5e725dda11723492"
 # Full text Search
-es_install() {
-    INDEX_USER=$(gen_passwd "$SHUF" '[:lower:]')
-    ROREST=$(gen_passwd "$SHUF" "A-Za-z0-9")
+fulltextsearch_install() {
+    FULLTEXTSEARCH_DIR="$SCRIPTS"/fulltextsearch
+    NEXTCLOUD_INDEX=$(gen_passwd "$SHUF" '[:lower:]')
+    ELASTIC_USER_PASSWORD=$(gen_passwd "$SHUF" '[:lower:]')
+    FULLTEXTSEARCH_IMAGE_NAME=fulltextsearch_es01
+    FULLTEXTSEARCH_SERVICE=nextcloud-fulltext-elasticsearch-worker.service
+    # Gets the version from the latest tag here: https://github.com/docker-library/official-images/blob/master/library/elasticsearch
+    # Use limit=500 to ensure we get version tags, not just SHA tags
+    # Extract version numbers (format: X.XX.X), sort them, and get the latest
+    FULLTEXTSEARCH_IMAGE_NAME_LATEST_TAG="$(curl -s -m 900 'https://raw.githubusercontent.com/docker-library/official-images/refs/heads/master/library/elasticsearch' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
+    # Validate that we got a proper version number
+    if ! echo "$FULLTEXTSEARCH_IMAGE_NAME_LATEST_TAG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'
+    then
+        print_text_in_color "$IRed" "Failed to detect ElasticSearch version. Got: '$FULLTEXTSEARCH_IMAGE_NAME_LATEST_TAG'"
+        print_text_in_color "$ICyan" "Falling back to known stable version..."
+        FULLTEXTSEARCH_IMAGE_NAME_LATEST_TAG="8.16.1"
+    fi    
+    # Legacy, changed 2023-09-21
+    DOCKER_IMAGE_NAME=es01
+    # Legacy, not used at all
+    RORDIR=/opt/es/
+    OPNSDIR=/opt/opensearch
     nc_fts="ark74/nc_fts"
-    fts_es_name="fts_esror"
+    opens_fts="opensearchproject/opensearch"
+    fts_node="fts_os-node"
 }
-[ -n "$ES_INSTALL" ] && es_install # TODO: remove this line someday
+# Name in trusted_config
+ncdomain() {
+    NCDOMAIN=$(nextcloud_occ_no_check config:system:get overwrite.cli.url | sed 's|https://||;s|/||')
+}
 # Talk
 turn_install() {
     TURN_CONF="/etc/turnserver.conf"
     TURN_PORT=3478
     TURN_DOMAIN=$(sudo -u www-data /var/www/nextcloud/occ config:system:get overwrite.cli.url | sed 's|https://||;s|/||')
     SHUF=$(shuf -i 25-29 -n 1)
-    TURN_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
-    JANUS_API_KEY=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
-    NC_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9@#*")
+    TURN_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9")
+    JANUS_API_KEY=$(gen_passwd "$SHUF" "a-zA-Z0-9")
+    SIGNALING_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9")
     SIGNALING_SERVER_CONF=/etc/signaling/server.conf
+    TURN_INTERNAL_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9")
+    TURN_RECORDING_SECRET=$(gen_passwd "$SHUF" "a-zA-Z0-9")
+    TURN_RECORDING_HOST=127.0.0.1
+    TURN_RECORDING_HOST_PORT=1234
 }
-[ -n "$TURN_INSTALL" ] && turn_install # TODO: remove this line someday
+# AppAPI installation - loaded on demand for appapi.sh script
+appapi_install() {
+    # ExApps API (AppAPI) - Docker daemon configuration
+    APPAPI_DOCKER_DAEMON_NAME="docker_local_sock"
+    APPAPI_HARP_DAEMON_NAME="harp_proxy_host"
+    # Get list of existing AppAPI daemons from table format output
+    # Parses the table: extracts Name column (field 3), filters out header and empty names, removes duplicates.
+    # Adds basic validation so that if the output format changes and no table rows are found, DAEMON_LIST is empty.
+    local daemon_raw
+    daemon_raw=$(nextcloud_occ app_api:daemon:list 2>/dev/null || true)
+    if printf '%s\n' "$daemon_raw" | grep -qE '^[[:space:]]*\|'; then
+        DAEMON_LIST=$(printf '%s\n' "$daemon_raw" | grep -E '^[[:space:]]*\|' | awk -F'|' '{print $3}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | grep -v 'Name' | sort -u)
+    else
+        DAEMON_LIST=""
+    fi
+    # Get list of all External Apps
+    EXAPPS_LIST=$(nextcloud_occ app_api:app:list 2>/dev/null | grep -E "^\s*-\s" | sed 's/^\s*-\s*//' || true)
+    # AppAPI test application URLs
+    TEST_APPS=("test-deploy" "app-skeleton-python")
+    TEST_APP_URLS=(
+        "https://raw.githubusercontent.com/nextcloud/test-deploy/main/appinfo/info.xml"
+        "https://raw.githubusercontent.com/nextcloud/app-skeleton-python/main/appinfo/info.xml"
+    )
+}
+
+# Function to clean up test app for AppAPI
+cleanup_test_app() {
+    local app_id="$1"
+    if nextcloud_occ app_api:app:list 2>/dev/null | grep -q "$app_id"
+    then
+        print_text_in_color "$ICyan" "Removing existing $app_id ExApp..."
+        nextcloud_occ_no_check app_api:app:disable "$app_id" 2>/dev/null || true
+        nextcloud_occ_no_check app_api:app:unregister "$app_id" --force --rm-data 2>/dev/null || true
+        docker stop "nc_app_${app_id}" 2>/dev/null || true
+        docker rm -f "nc_app_${app_id}" 2>/dev/null || true
+    fi
+}
+
+# Function to register daemon for AppAPI
+register_daemon() {
+    local daemon_name="$1"
+    local daemon_label="$2"
+    shift 2
+    local extra_args=("$@")
+    
+    print_text_in_color "$ICyan" "Registering $daemon_label Deploy Daemon..."
+    if ! nextcloud_occ app_api:daemon:register \
+        "$daemon_name" \
+        "$daemon_label" \
+        "docker-install" \
+        "http" \
+        "${extra_args[@]}"
+    then
+        msg_box "Failed to register $daemon_label Deploy Daemon.
+
+Please check Nextcloud logs for details."
+        return 1
+    fi
+    return 0
+}
 
 ## FUNCTIONS
 
@@ -358,60 +492,70 @@ something is wrong here. Please report this to $ISSUES"
     fi
 }
 
+metadefender-scan() {
+# Usage:
+# metadefender-scan.sh $PATH $APIKEY, for example:
+hash="$(sha256sum "$1")"
+hash="${hash%% *}"
+apikey=7283aa9bbcee83132506659a4e5675bb
+curl "https://api.metadefender.com/v4/hash/$hash" -H "apikey: $apikey"
+}
+
 # Used in geoblock.sh
-get_newest_dat_files() {
-    # IPv4
-    IPV4_NAME=$(curl -s https://github.com/nextcloud/vm/tree/master/geoblockdat \
-    | grep -oP '202[0-9]-[01][0-9]-Maxmind-Country-IPv4\.dat' | sort -r | head -1)
-    if [ -z "$IPV4_NAME" ]
+download_geoip_mmdb() {
+    # Rate limit to 1 hour, we have 24 requests per day
+    if [ -f "$GEOBLOCK_DIR/IPInfo-Country.mmdb" ]
     then
-        print_text_in_color "$IRed" "Could not get the latest IPv4 name. Not updating the .dat file"
-        sleep 1
-    else
-        if ! [ -f "$SCRIPTS/$IPV4_NAME" ]
+        if [ "$(( $(date +"%s") - $(stat -c "%Y" "$GEOBLOCK_DIR/IPInfo-Country.mmdb") ))" -lt "3600" ]
         then
-            print_text_in_color "$ICyan" "Downloading new IPv4 dat file..."
-            sleep 1
-            curl_to_dir "$GEOBLOCKDAT" "$IPV4_NAME" "$SCRIPTS"
-            mkdir -p /usr/share/GeoIP
-            rm -f /usr/share/GeoIP/GeoIP.dat
-            check_command cp "$SCRIPTS/$IPV4_NAME" /usr/share/GeoIP
-            check_command mv "/usr/share/GeoIP/$IPV4_NAME" /usr/share/GeoIP/GeoIP.dat
-            chown root:root /usr/share/GeoIP/GeoIP.dat
-            chmod 644 /usr/share/GeoIP/GeoIP.dat
-            find /var/scripts -type f -regex \
-"$SCRIPTS/202[0-9]-[01][0-9]-Maxmind-Country-IPv4\.dat" -not -name "$IPV4_NAME" -delete
-        else
-            print_text_in_color "$ICyan" "The latest IPv4 dat file is already downloaded."
-            sleep 1
+            print_text_in_color "$IGreen" "No need to update $GEOBLOCK_DIR/IPInfo-Country.mmdb since it's newer than 1 hour."
+            return 1
         fi
-    fi
-    # IPv6
-    IPV6_NAME=$(curl -s https://github.com/nextcloud/vm/tree/master/geoblockdat \
-    | grep -oP '202[0-9]-[01][0-9]-Maxmind-Country-IPv6\.dat' | sort -r | head -1)
-    if [ -z "$IPV6_NAME" ]
+    elif [ -f "$GEOBLOCK_DIR/GeoLite2-Country.mmdb" ]
     then
-        print_text_in_color "$IRed" "Could not get the latest IPv6 name. Not updating the .dat file"
-        sleep 1
-    else
-        if ! [ -f "$SCRIPTS/$IPV6_NAME" ]
-        then
-            print_text_in_color "$ICyan" "Downloading new IPv6 dat file..."
-            sleep 1
-            curl_to_dir "$GEOBLOCKDAT" "$IPV6_NAME" "$SCRIPTS"
-            mkdir -p /usr/share/GeoIP
-            rm -f /usr/share/GeoIP/GeoIPv6.dat
-            check_command cp "$SCRIPTS/$IPV6_NAME" /usr/share/GeoIP
-            check_command mv "/usr/share/GeoIP/$IPV6_NAME" /usr/share/GeoIP/GeoIPv6.dat
-            chown root:root /usr/share/GeoIP/GeoIPv6.dat
-            chmod 644 /usr/share/GeoIP/GeoIPv6.dat
-            find /var/scripts -type f -regex \
-"$SCRIPTS/202[0-9]-[01][0-9]-Maxmind-Country-IPv6\.dat" -not -name "$IPV6_NAME" -delete
-        else
-            print_text_in_color "$ICyan" "The latest IPv6 dat file is already downloaded."
-            sleep 1
-        fi
+        print_text_in_color "$ICyan" "Replacing Maxmind with IPInfo GeoIP database..."
     fi
+
+    # Download or update current GeoIP DB
+    maxmind_geoip
+    export x8v8GyVQg2UejdPh
+    print_text_in_color "$ICyan" "Downloading latest GeoIP database from https://ipinfo.io..."
+    if ! curl -sfL https://ipinfo.io/data/free/country.mmdb?token="$x8v8GyVQg2UejdPh" -o "$GEOBLOCK_DIR"/IPInfo-Country.mmdb.new
+    then
+        print_text_in_color "$IRed" "Failed downloading GeoIP database from IPInfo, trying plan B..."
+        export MwKfcYATm43NMT
+        export i9HL69SLnp4ymy
+        {
+        echo "GEOIPUPDATE_ACCOUNT_ID=$MwKfcYATm43NMT"
+        echo "GEOIPUPDATE_LICENSE_KEY=$i9HL69SLnp4ymy"
+        echo "GEOIPUPDATE_EDITION_IDS=GeoLite2-Country"
+        echo "GEOIPUPDATE_FREQUENCY=0"
+        echo "GEOIPUPDATE_PRESERVE_FILE_TIMES=1"
+        echo "GEOIPUPDATE_VERBOSE=1"
+        } > /tmp/dockerenv
+        unset MwKfcYATm43NMT
+        unset i9HL69SLnp4ymy
+        install_docker
+        if docker run --name maxmind --env-file /tmp/dockerenv -v "$GEOBLOCK_DIR":"$GEOBLOCK_DIR" ghcr.io/maxmind/geoipupdate
+        then
+            docker rm -f maxmind
+            rm -f /tmp/dockerenv
+            # Since only one mmdb file can exist at the same time due to Apache "if" confitions, remove IPInfos config
+            rm -f "$GEOBLOCK_DIR"/IPInfo-Country.mmdb
+            print_text_in_color "$IGreen" "Maxmind GeoIP database downloaded!"
+        else
+            docker rm -f maxmind
+            rm -f /tmp/dockerenv
+            print_text_in_color "$IRed" "Rate limit for Maxmind GeoIP database reached! Can't continue from here, please report this to $ISSUES"
+        fi
+    else
+        # Apache has the old file mapped into memory, so it has to be replaced and not overwritten
+        mv "$GEOBLOCK_DIR"/IPInfo-Country.mmdb.new "$GEOBLOCK_DIR"/IPInfo-Country.mmdb
+        # Since only one mmdb file can exist at the same time due to Apache "if" confitions, remove MaxMinds config
+        rm -f "$GEOBLOCK_DIR"/GeoLite2-Country.mmdb
+        return 0
+    fi
+    unset x8v8GyVQg2UejdPh
 }
 
 # Check if process is runnnig: is_process_running dpkg
@@ -431,17 +575,60 @@ do
 done
 }
 
+# Fix issues like https://github.com/nextcloud/spreed/issues/5518
+check_running_cronjobs() {
+    while [ -n "$(pgrep -f nextcloud/cron.php)" ]
+    do
+        # Check if virus scan is running, could take ages for it to finish...
+        if ! pgrep -f clamd
+        then
+            # If not running, then keep waiting
+            countdown "Waiting for the Nextcloud cronjob to finish..." "30"
+        else
+            # If virus scan is running, then wait a bit longer, and kill it to release cron.php
+            countdown "Waiting for the Nextcloud cronjob and virusscan to finish..." "120"
+            pkill -f clamd
+        fi
+    done
+}
+
 # Checks if site is reachable with a HTTP 200 status
 site_200() {
-print_text_in_color "$ICyan" "Checking connection..."
-        CURL_STATUS="$(curl -LI "${1}" -o /dev/null -w '%{http_code}\n' -s)"
-        if [[ "$CURL_STATUS" = "200" ]]
-        then
-            return 0
-        else
-            print_text_in_color "$IRed" "curl didn't produce a 200 status, is ${1} reachable?"
-            return 1
-        fi
+    local url="${1}"
+    local display_url="${1}"
+    
+    # If URL doesn't start with http:// or https://, prepend https://
+    if [[ ! "$url" =~ ^https?:// ]]
+    then
+        url="https://${url}"
+    fi
+    
+    print_text_in_color "$ICyan" "Checking connection to ${display_url}..."
+    
+    # Use curl with:
+    # -L: follow redirects
+    # -I: HEAD request only
+    # -s: silent mode
+    # -f: fail silently on HTTP errors
+    # --connect-timeout: timeout for connection (10 seconds)
+    # --max-time: maximum time for the entire operation (15 seconds)
+    if curl -LI -s -f --connect-timeout 10 --max-time 15 \
+        -o /dev/null -w '%{http_code}' "${url}" | grep -q '^200$'
+    then
+        return 0
+    else
+        msg_box "Could not reach ${display_url} with a 200 OK response.
+        
+This could mean:
+- The site is temporarily down
+- Your internet connection has issues
+- A firewall is blocking the connection
+- The URL is incorrect
+
+Please check your network connection and try again.
+If the problem persists, report this to $ISSUES"
+        return 1
+    fi
 }
 
 # Do a DNS lookup and compare the WAN address with the A record
@@ -464,7 +651,8 @@ You can use this site to check if the IP seems correct: https://www.whatsmydns.n
     fi
 
     # Is the DNS record same as the external IP address of the server?
-    if dig +short "${1}" @resolver1.opendns.com | grep -q "$WANIP4"
+    DIG="$(dig +short "${1}" @resolver1.opendns.com)"
+    if [ "$DIG" = "$WANIP4" ]
     then
         print_text_in_color "$IGreen" "DNS seems correct when checking with dig!"
     else
@@ -504,6 +692,7 @@ fi
 }
 
 # A function to fetch a file with curl to a directory
+# Falls back to local backup if download fails
 # 1 = https://example.com
 # 2 = name of file
 # 3 = directory that the file should end up in
@@ -515,21 +704,52 @@ fi
     rm -f "$3"/"$2"
     if [ -n "$download_script_function_in_use" ]
     then
-        curl -sfL "$1"/"$2" -o "$3"/"$2"
+        if ! curl -sfL --max-time 10 --connect-timeout 5 "$1"/"$2" -o "$3"/"$2"
+        then
+            # Try Statically.io CDN if this is a GitHub URL
+            if [[ "$1" == *"raw.githubusercontent.com"* ]]
+            then
+                local cdn_url="${1/raw.githubusercontent.com/cdn.statically.io\/gh}"
+                if curl -sfL --max-time 10 --connect-timeout 5 "$cdn_url"/"$2" -o "$3"/"$2"
+                then
+                    print_text_in_color "$IGreen" "✓ Used Statically.io CDN"
+                    return 0
+                fi
+            fi
+            # Try local backup
+            try_local_backup "$1" "$2" "$3"
+        fi
     else
         local retries=0
         while :
         do
             if [ "$retries" -ge 10 ]
             then
-                if yesno_box_yes "Tried 10 times but didn't succeed. We will now exit the script because it might break things. You can choose 'No' to continue on your own risk."
+                # Try Statically.io CDN if this is a GitHub URL
+                if [[ "$1" == *"raw.githubusercontent.com"* ]]
                 then
-                    exit 1
+                    local cdn_url="${1/raw.githubusercontent.com/cdn.statically.io\/gh}"
+                    if curl -sfL --max-time 10 --connect-timeout 5 "$cdn_url"/"$2" -o "$3"/"$2"
+                    then
+                        print_text_in_color "$IGreen" "✓ Used Statically.io CDN"
+                        break
+                    fi
+                fi
+                # Exhausted retries, try local backup
+                if try_local_backup "$1" "$2" "$3"
+                then
+                    print_text_in_color "$IGreen" "✓ Used local backup copy"
+                    break
                 else
-                    return 1
+                    if yesno_box_yes "Tried 10 times but didn't succeed. We will now exit the script because it might break things. You can choose 'No' to continue on your own risk."
+                    then
+                        exit 1
+                    else
+                        return 1
+                    fi
                 fi
             fi
-            if ! curl -sfL "$1"/"$2" -o "$3"/"$2"
+            if ! curl -sfL --max-time 10 --connect-timeout 5 "$1"/"$2" -o "$3"/"$2"
             then
                 msg_box "We just tried to fetch '$1/$2', but it seems like the server for the download isn't reachable, or that a temporary error occurred. We will now try again.
 Please report this issue to $ISSUES"
@@ -608,7 +828,7 @@ You now have two choices:
    in the same way as you just have.
 2. Import this VM again without raising the RAM, but don't install any of the following apps:
    1) Collabora
-   2) OnlyOffice
+   2) EuroOffice
    3) Full Text Search
 
 This script will now exit.
@@ -664,10 +884,10 @@ version(){
 
     [[ $2 != "$h" && $2 != "$t" ]]
 }
-if ! version 18.04 "$DISTRO" 20.04.10
+if ! version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
 then
     print_text_in_color "$IRed" "Your current Ubuntu version is $DISTRO but must be between \
-18.04 - 20.04.10 to run this script."
+$SUPPORTED_VERSION_MIN - $SUPPORTED_VERSION_MAX to run this script."
     print_text_in_color "$ICyan" "Please contact us for support upgrading your server:"
     print_text_in_color "$ICyan" "https://www.hanssonit.se/#contact"
     print_text_in_color "$ICyan" "https://shop.hanssonit.se/"
@@ -706,7 +926,7 @@ return 0
 }
 
 
-# Check that the script can see the external IP (apache fails otherwise), used e.g. in the adminer app script.
+# Check that the script can see the external IP (apache fails otherwise), used e.g. in the adminneo app script.
 check_external_ip() {
 if [ -z "$WANIP4" ]
 then
@@ -719,20 +939,64 @@ fi
 
 # Check if Nextcloud is installed with TLS
 check_nextcloud_https() {
-    if ! nextcloud_occ_no_check config:system:get overwrite.cli.url | grep -q "https"
+if ! nextcloud_occ_no_check config:system:get overwrite.cli.url | grep -q "https"
+then
+    # Check if it's used by any of the Documentserver apps and adopt the message to that
+    if [ "$1" == 'Collabora (Docker)' ] || [ "$1" == 'EuroOffice (Docker)' ]
     then
-        msg_box "Sorry, but Nextcloud needs to be run on HTTPS.
+        ncdomain
+        if ! curl -s https://"$NCDOMAIN"/status.php | grep -q 'installed":true'
+        then
+            msg_box "Sorry, but Nextcloud needs to be run on HTTPS.
 You can easily activate TLS (HTTPS) by running the Let's Encrypt script.
-More info here: https://bit.ly/37wRCin
+More info here: http://shortio.hanssonit.se/1EAgBmPyFc
 
 To run this script again, just exectue 'sudo bash $SCRIPTS/menu.sh' and choose:
 Additional Apps --> Documentserver --> $1."
-        exit
+            exit
+        fi
+    else
+    # Adopt the error message to anything else but the Documentserver apps
+        ncdomain
+        if ! curl -s https://"$NCDOMAIN"/status.php | grep -q 'installed":true'
+        then
+            msg_box "Sorry, but Nextcloud needs to be run on HTTPS.
+You can easily activate TLS (HTTPS) by running the Let's Encrypt script.
+More info here: http://shortio.hanssonit.se/1EAgBmPyFc
+
+To run this script again, just exectue 'sudo bash $SCRIPTS/menu.sh' and choose:
+Additional Apps --> $1."
+            exit
+        fi
     fi
+fi
+}
+
+# Replace the RSA-2048 snakeoil cert from the ssl-cert package with a unique RSA-4096 one
+generate_snakeoil_cert() {
+install_if_not ssl-cert
+print_text_in_color "$ICyan" "Generating new self-signed RSA-4096 certificate..."
+local cn
+cn="$(hostname -f 2>/dev/null || hostname)"
+(
+    umask 077
+    check_command openssl req -x509 -nodes -days 3650 \
+        -newkey rsa:4096 \
+        -subj "/CN=$cn" -addext "subjectAltName=DNS:$cn" \
+        -keyout /etc/ssl/private/ssl-cert-snakeoil.key \
+        -out /etc/ssl/certs/ssl-cert-snakeoil.pem
+)
+chown root:ssl-cert /etc/ssl/private/ssl-cert-snakeoil.key
+chmod 640 /etc/ssl/private/ssl-cert-snakeoil.key
+chmod 644 /etc/ssl/certs/ssl-cert-snakeoil.pem
 }
 
 restart_webserver() {
+# https://github.com/nextcloud/vm/issues/2358
+sleep 2
+print_text_in_color "$ICyan" "Restarting Apache2 and PHP-FPM..."
 check_command systemctl restart apache2.service
+check_php
 if is_this_installed php"$PHPVER"-fpm
 then
     check_command systemctl restart php"$PHPVER"-fpm.service
@@ -742,11 +1006,25 @@ fi
 
 # Install certbot (Let's Encrypt)
 install_certbot() {
-certbot --version 2> /dev/null
-LE_IS_AVAILABLE=$?
-if [ $LE_IS_AVAILABLE -eq 0 ]
+if certbot --version >/dev/null 2>&1
 then
-    certbot --version 2> /dev/null
+    # Reinstall certbot (use snap instead of package)
+    # https://askubuntu.com/a/1271565
+    if dpkg -l | grep certbot >/dev/null 2>&1
+    then
+        # certbot will be removed, but still listed, so we need to check if the snap is installed as well so that this doesn't run every time
+        if ! snap list certbot >/dev/null 2>&1
+        then
+            print_text_in_color "$ICyan" "Reinstalling certbot (Let's Encrypt) as a snap instead..."
+            apt-get remove certbot -y
+            apt-get autoremove -y
+            install_if_not snapd
+            snap install core
+            snap install certbot --classic
+            # Update $PATH in current session (login and logout is required otherwise)
+            check_command hash -r
+        fi
+    fi
 else
     print_text_in_color "$ICyan" "Installing certbot (Let's Encrypt)..."
     install_if_not snapd
@@ -766,16 +1044,16 @@ then
 fi
 a2dissite 000-default.conf
 systemctl reload apache2.service
-default_le="--key-type ecdsa --renew-by-default --no-eff-email --agree-tos $uir_hsts --server https://acme-v02.api.letsencrypt.org/directory -d $1"
+default_le="--cert-name $1 --key-type ecdsa --renew-by-default --no-eff-email --agree-tos $uir_hsts --server https://acme-v02.api.letsencrypt.org/directory -d $1"
 #http-01
 local  standalone="certbot certonly --standalone --pre-hook \"systemctl stop apache2.service\" --post-hook \"systemctl start apache2.service\" $default_le"
 #tls-alpn-01
 local  tls_alpn_01="certbot certonly --preferred-challenges tls-alpn-01 $default_le"
 #dns
-local  dns="certbot certonly --manual --manual-public-ip-logging-ok --preferred-challenges dns $default_le"
+local  dns="certbot certonly --manual --preferred-challenges dns $default_le"
 local  methods=(standalone dns)
 
-for f in ${methods[*]}
+for f in "${methods[@]}"
 do
     print_text_in_color "${ICyan}" "Trying to generate certs and validate them with $f method."
     current_method=""
@@ -829,7 +1107,7 @@ then
     # Generate DHparams cipher
     if [ ! -f "$DHPARAMS_TLS" ]
     then
-        openssl dhparam -dsaparam -out "$DHPARAMS_TLS" 4096
+        openssl dhparam -out "$DHPARAMS_TLS" 2048
     fi
     # Choose which port for public access
     msg_box "You will now be able to choose which port you want to put your Nextcloud on for public access.\n
@@ -889,36 +1167,22 @@ fi
 restart_webserver
 }
 
-# Use like this: open_port 443 TCP
-# or e.g. open_port 3478 UDP
-open_port() {
-    install_if_not miniupnpc
-    print_text_in_color "$ICyan" "Trying to open port $1 automatically..."
-    if ! upnpc -a "$ADDRESS" "$1" "$1" "$2" &>/dev/null
-    then
-        msg_box "Failed to open port $1 $2 automatically. You have to do this manually."
-        FAIL=1
-    fi
-}
-
-cleanup_open_port() {
-    if [ -n "$FAIL" ]
-    then
-        apt-get purge miniupnpc -y
-        apt-get autoremove -y
-    fi
-}
-
 # Check if port is open # check_open_port 443 domain.example.com
 check_open_port() {
-print_text_in_color "$ICyan" "Checking if port ${1} is open with https://www.networkappers.com/tools/open-port-checker..."
+print_text_in_color "$ICyan" "Checking if port ${1} is open..."
 install_if_not curl
 # WAN Address
 if check_command curl -s -H 'Cache-Control: no-cache' -H 'Referer: https://www.networkappers.com/tools/open-port-checker' "https://networkappers.com/api/port.php?ip=${WANIP4}&port=${1}" | grep -q "open"
 then
     print_text_in_color "$IGreen" "Port ${1} is open on ${WANIP4}!"
+elif check_command curl -s -H 'Cache-Control: no-cache' -H 'Referer: https://please-do-not-be-so-greedy-with-resources.now' 'https://ports.yougetsignal.com/check-port.php' --data "remoteAddress=${WANIP4}&portNumber=${1}" | grep -q "open"
+then
+    print_text_in_color "$IGreen" "Port ${1} is open on ${WANIP4}!"
 # Domain name
 elif check_command curl -s -H 'Cache-Control: no-cache' -H 'Referer: https://www.networkappers.com/tools/open-port-checker' "https://www.networkappers.com/api/port.php?ip=${2}&port=${1}" | grep -q "open"
+then
+    print_text_in_color "$IGreen" "Port ${1} is open on ${2}!"
+elif check_command curl -s -H 'Cache-Control: no-cache' -H 'Referer: https://please-do-not-be-so-greedy-with-resources.now' 'https://ports.yougetsignal.com/check-port.php' --data "remoteAddress=${2}&portNumber=${1}" | grep -q "open"
 then
     print_text_in_color "$IGreen" "Port ${1} is open on ${2}!"
 else
@@ -932,7 +1196,7 @@ accessible from outside your network."
     if ! yesno_box_no "Are you 100% sure the port ${1} is open?"
     then
         msg_box "Port $1 is not open on either ${WANIP4} or ${2}.
-        
+
 Please follow this guide to open ports in your router or firewall:\nhttps://www.techandme.se/open-port-80-443/"
         any_key "Press any key to exit..."
         exit 1
@@ -978,17 +1242,14 @@ remove_from_trusted_domains() {
 }
 
 check_distro_version() {
-# Check Ubuntu version
-if lsb_release -sc | grep -ic "bionic" &> /dev/null || lsb_release -sc | grep -ic "focal" &> /dev/null
-then
-    OS=1
-elif lsb_release -i | grep -ic "Ubuntu" &> /dev/null
-then
-    OS=1
-elif uname -a | grep -ic "bionic" &> /dev/null || uname -a | grep -ic "focal" &> /dev/null
-then
-    OS=1
-elif uname -v | grep -ic "Ubuntu" &> /dev/null
+# Supported Ubuntu codenames are listed in $SUPPORTED_CODENAMES (lib.sh).
+
+# Check Ubuntu version: codename match, or any Ubuntu identifier in lsb_release/uname.
+local CODENAMES_RE
+CODENAMES_RE="$(IFS='|'; echo "${SUPPORTED_CODENAMES[*]}")"
+if [[ " ${SUPPORTED_CODENAMES[*]} " == *" $CODENAME "* ]] \
+   || lsb_release -ds 2>/dev/null | grep -Eiq "ubuntu|$CODENAMES_RE" \
+   || uname -a | grep -Eiq "ubuntu|$CODENAMES_RE"
 then
     OS=1
 fi
@@ -1002,18 +1263,18 @@ You can find the download link here: https://www.ubuntu.com/download/server"
     exit 1
 fi
 
-if ! version 18.04 "$DISTRO" 20.04.10; then
-    msg_box "Your current Ubuntu version is $DISTRO but must be between 18.04 - 20.04.10 to run this script."
+if ! version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"; then
+    msg_box "Your current Ubuntu version is $DISTRO but must be between $SUPPORTED_VERSION_MIN - $SUPPORTED_VERSION_MAX to run this script."
     msg_box "Please contact us to get support for upgrading your server:
 https://www.hanssonit.se/#contact
-https://shop.hanssonit.se/"
+https://shop.hanssonit.se/product/upgrade-ubuntu-os-between-major-versions/"
     exit 1
 fi
 }
 
 # Check if program is installed (stop_if_installed apache2)
 stop_if_installed() {
-if [ "$(dpkg-query -W -f='${Status}' "${1}" 2>/dev/null | grep -c "ok installed")" == "1" ]
+if [ "$(dpkg-query -W -f='${Status}' "${1}" 2>/dev/null | grep -c "ok installed")" = "1" ]
 then
     print_text_in_color "$IRed" "${1} is installed, it must be a clean server."
     exit 1
@@ -1034,6 +1295,12 @@ fi
 install_if_not() {
 if ! dpkg-query -W -f='${Status}' "${1}" | grep -q "ok installed"
 then
+    # https://askubuntu.com/questions/1235914/hash-sum-mismatch-error-due-to-identical-sha1-and-md5-but-different-sha256#1242739
+    #if ! -f /etc/gcrypt/hwf.deny ]
+    #then
+    #    mkdir -p /etc/gcrypt
+    #    echo all > /etc/gcrypt/hwf.deny
+    #fi
     apt-get update -q4 & spinner_loading && RUNLEVEL=1 apt-get install "${1}" -y
 fi
 }
@@ -1043,21 +1310,26 @@ fi
 # Example: ram_check 2 Nextcloud
 ram_check() {
 install_if_not bc
-mem_available="$(awk '/MemTotal/{print $2}' /proc/meminfo)"
-mem_available_gb="$(LC_NUMERIC="en_US.UTF-8" printf '%0.2f\n' "$(echo "scale=3; $mem_available/(1024*1024)" | bc)")"
+# First, we need to check locales, since the functino depends on it.
+# When we know the locale, we can then calculate mem available without any errors.
+if locale | grep -c "C.UTF-8"
+then
+    mem_available="$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+    mem_available_gb="$(LC_NUMERIC="C.UTF-8" printf '%0.2f\n' "$(echo "scale=3; $mem_available/(1024*1024)" | bc)")"
+elif locale | grep -c "en_US.UTF-8"
+then
+    mem_available="$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+    mem_available_gb="$(LC_NUMERIC="en_US.UTF-8" printf '%0.2f\n' "$(echo "scale=3; $mem_available/(1024*1024)" | bc)")"
+fi
+
+# Now check required mem
 mem_required="$((${1}*(924*1024)))" # 100MiB/GiB margin and allow 90% to be able to run on physical machines
 if [ "${mem_available}" -lt "${mem_required}" ]
 then
     print_text_in_color "$IRed" "Error: ${1} GB RAM required to install ${2}!" >&2
     print_text_in_color "$IRed" "Current RAM is: ($mem_available_gb GB)" >&2
     sleep 3
-    msg_box "** Error: insufficient memory. ${mem_available_gb}GB RAM installed, ${1}GB required.
-
-To bypass this check, comment out (add # before the line) 'ram_check X' in the script that you are trying to run.
-
-In nextcloud_install_production.sh you can find the check somewhere around line #98.
-
-Please note this may affect performance. USE AT YOUR OWN RISK!"
+    msg_box "** Error: insufficient memory. ${mem_available_gb}GB RAM installed, ${1}GB required."
     exit 1
 else
     print_text_in_color "$IGreen" "RAM for ${2} OK! ($mem_available_gb GB)"
@@ -1097,14 +1369,37 @@ $ISSUES and include the output of the error message. Thank you!" \
 fi
 }
 
-# Example: nextcloud_occ 'maintenance:mode --on'
+
+# Example: nextcloud_occ_no_check 'maintenance:mode --on'
 nextcloud_occ() {
-check_command sudo -u www-data php "$NCPATH"/occ "$@";
+# Check it maintenance:mode is enabled
+if sudo -u www-data php "$NCPATH"/occ maintenance:mode | grep -q enabled >/dev/null 2>&1
+then
+    # Disable maintenance:mode
+    sudo -u www-data php "$NCPATH"/occ maintenance:mode --off >/dev/null 2>&1
+    # Run the actual command
+    check_command sudo -u www-data php "$NCPATH"/occ "$@";
+    # Enable maintenance:mode again
+    sudo -u www-data php "$NCPATH"/occ maintenance:mode --on >/dev/null 2>&1
+else
+    check_command sudo -u www-data php "$NCPATH"/occ "$@";
+fi
 }
 
 # Example: nextcloud_occ_no_check 'maintenance:mode --on'
 nextcloud_occ_no_check() {
-sudo -u www-data php "$NCPATH"/occ "$@";
+# Check it maintenance:mode is enabled
+if sudo -u www-data php "$NCPATH"/occ maintenance:mode | grep -q enabled >/dev/null 2>&1
+then
+    # Disable maintenance:mode
+    sudo -u www-data php "$NCPATH"/occ maintenance:mode --off >/dev/null 2>&1
+    # Run the actual command
+    sudo -u www-data php "$NCPATH"/occ "$@";
+    # Enable maintenance:mode again
+    sudo -u www-data php "$NCPATH"/occ maintenance:mode --on >/dev/null 2>&1
+else
+    sudo -u www-data php "$NCPATH"/occ "$@";
+fi
 }
 
 # Backwards compatibility (2020-10-08)
@@ -1128,7 +1423,7 @@ version(){
 
     [[ $2 != "$h" && $2 != "$t" ]]
 }
-if version 18.04 "$DISTRO" 20.04.10
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
 then
     print_text_in_color "$ICyan" "Testing if network is OK..."
     if site_200 github.com
@@ -1153,7 +1448,7 @@ then
         fi
     fi
 else
-    msg_box "Your current Ubuntu version is $DISTRO but must be between 18.04 - 20.04.10 to run this script."
+    msg_box "Your current Ubuntu version is $DISTRO but must be between $SUPPORTED_VERSION_MIN - $SUPPORTED_VERSION_MAX to run this script."
     msg_box "Please contact us to get support for upgrading your server:
 https://www.hanssonit.se/#contact
 https://shop.hanssonit.se/"
@@ -1179,7 +1474,7 @@ calc_wt_size() {
 
 # example: is_app_enabled documentserver_community
 is_app_enabled() {
-if nextcloud_occ app:list | sed '/Disabled/,$d' | awk '{print$2}' | tr -d ':' | sed '/^$/d' | grep -q "^$1$"
+if nextcloud_occ_no_check app:list | sed '/Disabled/,$d' | awk '{print$2}' | tr -d ':' | sed '/^$/d' | grep -q "^$1$"
 then
     return 0
 else
@@ -1203,8 +1498,14 @@ if ! is_app_installed "$1"
 then
     print_text_in_color "$ICyan" "Installing $1..."
     # nextcloud_occ not possible here because it uses check_command and will exit if nextcloud_occ fails
-    installcmd="$(nextcloud_occ_no_check app:install "$1")"
-    if grep 'not compatible' <<< "$installcmd"
+    # Retry the appstore download; a transient appstore hiccup shouldn't skip the app
+    for attempt in 1 2 3
+    do
+        installcmd="$(nextcloud_occ_no_check app:install "$1")"
+        { is_app_installed "$1" || grep -q 'dependencies are not fulfilled' <<< "$installcmd"; } && break
+        countdown "Trying again in 30 seconds..." "30"
+    done
+    if grep 'dependencies are not fulfilled' <<< "$installcmd"
     then
     msg_box "The $1 app could not be installed.
 It's probably not compatible with $(nextcloud_occ -V).
@@ -1242,12 +1543,23 @@ do
 done
 
 # Download the file
+# Use GitHub releases for NC 32+ for faster downloads
+# GitHub URL format: https://github.com/nextcloud-releases/server/releases/download/v{VERSION}/nextcloud-{VERSION}.tar.bz2
+if [ "${NCVERSION%%.*}" -ge 32 ]
+then
+    NCGITHUB="https://github.com/nextcloud-releases/server/releases/download"
+    DOWNLOAD_URL="$NCGITHUB/v$NCVERSION/$STABLEVERSION.tar.bz2"
+    print_text_in_color "$ICyan" "Downloading $STABLEVERSION from GitHub releases (faster)..."
+else
+    DOWNLOAD_URL="$NCREPO/$STABLEVERSION.tar.bz2"
+    print_text_in_color "$ICyan" "Downloading $STABLEVERSION..."
+fi
+
 rm -f "$HTML/$STABLEVERSION.tar.bz2"
 cd $HTML
-print_text_in_color "$ICyan" "Downloading $STABLEVERSION..."
 if network_ok
 then
-    curl -fSLO --retry 3 "$NCREPO"/"$STABLEVERSION".tar.bz2
+    curl -fSLO --retry 3 "$DOWNLOAD_URL"
 else
     msg_box "There seems to be an issue with your network, please try again later.\nThis script will now exit."
     exit 1
@@ -1256,7 +1568,7 @@ fi
 print_text_in_color "$ICyan" "Checking SHA256 checksum..."
 mkdir -p "$SHA256_DIR"
 curl_to_dir "$NCREPO" "$STABLEVERSION.tar.bz2.sha256" "$SHA256_DIR"
-SHA256SUM="$(tail "$SHA256_DIR"/"$STABLEVERSION".tar.bz2.sha256 | awk '{print$1}')"
+SHA256SUM="$(tail "$SHA256_DIR"/"$STABLEVERSION".tar.bz2.sha256 | awk '{print$1}' | head -1)"
 if ! echo "$SHA256SUM" "$STABLEVERSION.tar.bz2" | sha256sum -c
 then
     msg_box "The SHA256 checksums of $STABLEVERSION.tar.bz2 didn't match, please try again."
@@ -1268,7 +1580,7 @@ install_if_not gnupg
 mkdir -p "$GPGDIR"
 curl_to_dir "$NCREPO" "$STABLEVERSION.tar.bz2.asc" "$GPGDIR"
 chmod -R 600 "$GPGDIR"
-gpg --keyserver hkp://p80.pool.sks-keyservers.net:80 --recv-keys "$OpenPGP_fingerprint"
+gpg --keyserver hkp://keyserver.ubuntu.com --recv-keys "$OpenPGP_fingerprint"
 gpg --verify "$GPGDIR/$STABLEVERSION.tar.bz2.asc" "$HTML/$STABLEVERSION.tar.bz2"
 rm -r "$SHA256_DIR"
 rm -r "$GPGDIR"
@@ -1325,7 +1637,7 @@ If it still fails, please report this issue to: $ISSUES."
     fi
 }
 
-# Run any script in ../master
+# Run any script in ../main
 # call like: run_main_script name_of_script
 run_main_script() {
 run_script GITHUB_REPO "${1}"
@@ -1372,6 +1684,34 @@ any_key() {
 }
 
 lowest_compatible_nc() {
+# .ocdata needs to exist to be able to check version, occ relies on everytihgn working
+until [ -f "$NCDATA"/.ocdata ] || [ -f "$NCDATA"/.ncdata ]
+do
+        # SUPPORT LEGACY: If it's not in the standard path, check for existing datadir in config.php
+        if [ -f "$NCPATH"/config/config.php ]
+        then
+            NCDATA="$(grep 'datadir' "${NCPATH}"/config/config.php | awk '{print $3}' | cut -d "'" -f2)"
+            # Check if ncdata is set, else fetch value from lib again (maybe happens during installation)
+            if [ -z "${NCDATA}" ]
+            then
+                msg_box "You are not using the default path for your datadir, and we can't find it in your config.php, so you can't run this script.
+If you think this is a bug, please report it to $ISSUES"
+            else
+                # Check again an break if found
+                if [ -f "$NCDATA"/.ocdata ] || [ -f "$NCDATA"/.ncdata ] 
+                then
+                    break
+                fi
+            fi
+        fi
+        msg_box "Your .ocdata are missing in the Nextcloud data folder. This probably means that you failed to mount the second drive, or that it failed to import during boot of the system.
+We can't continue without it, so please shutdown the machine and double check that the second disk is correctly mounted in your hypervisor/server then try again.
+
+If you need support, feel free to contact us here: https://www.hanssonit.se/#contact"
+        exit 1
+done
+
+# Check version
 if [ -z "$NCVERSION" ]
 then
     nc_update
@@ -1389,7 +1729,7 @@ or experience other issues then please report this to $ISSUES"
 
     # Download the latest updater
 #    cd $NCPATH
-#    curl sLO https://github.com/nextcloud/updater/archive/master.zip
+#    curl sLO https://github.com/nextcloud/updater/archive/main.zip
 #    install_if_not unzip
 #    unzip -q master.zip
 #    rm master.zip*
@@ -1403,17 +1743,15 @@ or experience other issues then please report this to $ISSUES"
     chown -R www-data:www-data "$NCPATH"
     rm -rf "$NCPATH"/assets
     yes | sudo -u www-data php /var/www/nextcloud/updater/updater.phar
-    download_script STATIC setup_secure_permissions_nextcloud -P $SCRIPTS
-    bash $SECURE
+    download_script STATIC setup_secure_permissions_nextcloud -P "$SCRIPTS"
+    bash "$SECURE"
     nextcloud_occ maintenance:mode --off
 fi
 
 # Check new version
 # shellcheck source=lib.sh
-if [ -z "$NCVERSION" ]
-then
-    nc_update
-fi
+source /var/scripts/fetch_lib.sh
+nc_update
 if [ "${CURRENTVERSION%%.*}" -ge "$1" ]
 then
     sleep 1
@@ -1439,24 +1777,23 @@ fi
 
 # Check universe repository
 check_multiverse() {
-MULTIV=$(apt-cache policy | grep http | awk '{print $3}' | grep multiverse | head -n 1 | cut -d "/" -f 2)
-if [ "$MULTIV" != "multiverse" ]
+if [ "$(apt-cache policy | grep http | awk '{print $3}' | grep multiverse | head -n 1 | cut -d "/" -f 2)" != "multiverse" ]
 then
     print_text_in_color "$ICyan" "Adding required repo (multiverse)."
-    add-apt-repository multiverse
+    yes | add-apt-repository multiverse
 fi
 }
 
 set_max_count() {
-if grep -F 'vm.max_map_count=262144' /etc/sysctl.conf ; then
+# /etc/sysctl.conf isn't read at boot on Ubuntu 26.04, so use sysctl.d
+if grep -Fqs 'vm.max_map_count=512000' /etc/sysctl.d/90-max_map_count.conf ; then
     print_text_in_color "$ICyan" "Max map count already set, skipping..."
 else
-    sysctl -w vm.max_map_count=262144
+    sysctl -w vm.max_map_count=512000
     {
-        echo "###################################################################"
         echo "# Docker ES max virtual memory"
-        echo "vm.max_map_count=262144"
-    } >> /etc/sysctl.conf
+        echo "vm.max_map_count=512000"
+    } > /etc/sysctl.d/90-max_map_count.conf
 fi
 }
 
@@ -1490,12 +1827,15 @@ remove_collabora_docker() {
     remove_from_trusted_domains "$SUBDOMAIN"
 }
 
-remove_onlyoffice_docker() {
-    # Check if Onlyoffice is previously installed
+remove_eurooffice_docker() {
+    # Check if EuroOffice or the legacy OnlyOffice is previously installed
     # If yes, then stop and prune the docker container
+    # The legacy OnlyOffice image (onlyoffice/documentserver) is still removed
+    # here so that older installs are cleaned up before switching solution.
     docker_prune_this 'onlyoffice/documentserver'
+    docker_prune_this 'ghcr.io/euro-office/documentserver'
     # Revoke LE
-    SUBDOMAIN=$(input_box_flow "Please enter the subdomain you are using for OnlyOffice, e.g: office.yourdomain.com")
+    SUBDOMAIN=$(input_box_flow "Please enter the subdomain you are using for EuroOffice, e.g: office.yourdomain.com")
     if [ -f "$CERTFILES/$SUBDOMAIN/cert.pem" ]
     then
         yes no | certbot revoke --cert-path "$CERTFILES/$SUBDOMAIN/cert.pem"
@@ -1511,7 +1851,12 @@ remove_onlyoffice_docker() {
         restart_webserver
         rm -f "$SITES_AVAILABLE/$SUBDOMAIN.conf"
     fi
-    # Disable onlyoffice if activated
+    # Disable eurooffice if activated
+    if is_app_installed eurooffice
+    then
+        nextcloud_occ app:remove eurooffice
+    fi
+    # Disable the legacy onlyoffice app if it's still activated
     if is_app_installed onlyoffice
     then
         nextcloud_occ app:remove onlyoffice
@@ -1522,13 +1867,19 @@ remove_onlyoffice_docker() {
 
 # Remove all office apps
 remove_all_office_apps() {
-    # remove OnlyOffice-documentserver if installed
+    # remove EuroOffice-documentserver if installed
     if is_app_installed documentserver_community
     then
         nextcloud_occ app:remove documentserver_community
     fi
 
-    # Disable OnlyOffice App if installed
+    # Disable EuroOffice App if installed
+    if is_app_installed eurooffice
+    then
+        nextcloud_occ app:remove eurooffice
+    fi
+
+    # Disable the legacy OnlyOffice App if it's still installed
     if is_app_installed onlyoffice
     then
         nextcloud_occ app:remove onlyoffice
@@ -1558,7 +1909,7 @@ is_image_present() {
 }
 
 # Check if old docker exists
-# FULL NAME e.g. ark74/nc_fts or containrrr/watchtower or collabora/code
+# FULL NAME e.g. ark74/nc_fts or containrrr/watchtower or collabora/code or 'nextcloud/aio-imaginary'
 does_this_docker_exist() {
 is_docker_running && is_image_present "$1";
 }
@@ -1571,16 +1922,22 @@ then
     print_text_in_color "$ICyan" "Installing Docker CE..."
     apt-get update -q4 & spinner_loading
     install_if_not curl
-    curl -fsSL get.docker.com | sh
+    curl -fsSL https://get.docker.com | sh
 fi
+
 # Set overlay2
-cat << OVERLAY2 > /etc/docker/daemon.json
+if ! [ -f /etc/docker/daemon.json ] || ! grep -q '"storage-driver": "overlay2"' /etc/docker/daemon.json
+then
+    cat << OVERLAY2 > /etc/docker/daemon.json
 {
   "storage-driver": "overlay2"
 }
 OVERLAY2
-systemctl daemon-reload
-systemctl restart docker.service
+
+    # Only restart if changed
+    systemctl daemon-reload
+    systemctl restart docker.service
+fi
 }
 
 # Remove all dockers excluding one
@@ -1590,41 +1947,96 @@ print_text_in_color "$ICyan" "Checking if there are any old images and removing 
 DOCKERPS=$(docker ps -a | grep -v "$1" | awk 'NR>1 {print $1}')
 if [ "$DOCKERPS" != "" ]
 then
-    msg_box "Removing old Docker instance(s)... ($DOCKERPS)
-
-Please note that we will not remove $1 ($2).
-
-You will be given the option to abort when you hit OK."
-    any_key "Press any key to continue. Press CTRL+C to abort"
-    docker stop "$(docker ps -a | grep -v "$1" | awk 'NR>1 {print $1}')"
-    docker container prune -f
-    docker image prune -a -f
-    docker volume prune -f
+    if yesno_box_yes "Do you want to remove old Docker instance(s)... ($DOCKERPS)? Please note that we will not remove $1 ($2)."
+    then
+        docker stop "$(docker ps -a | grep -v "$1" | awk 'NR>1 {print $1}')"
+        docker container prune -f
+        docker image prune -a -f
+        docker volume prune -f
+    else
+        msg_box "OK, this script will now exit, but there's still leftovers to cleanup. You can run it again at any time."
+        exit
+    fi
 fi
 }
 
 # Remove selected Docker image
-# docker_prune_this 'collabora/code' 'onlyoffice/documentserver' 'ark74/nc_fts'
+# docker_prune_this 'collabora/code' 'eurooffice/documentserver' 'ark74/nc_fts' 'imaginary'
 docker_prune_this() {
 if does_this_docker_exist "$1"
 then
-    msg_box "Removing old Docker image: $1
-You will be given the option to abort when you hit OK."
-    any_key "Press any key to continue. Press CTRL+C to abort"
-    docker stop "$(docker container ls | grep "$1" | awk '{print $1}' | tail -1)"
-    docker container prune -f
-    docker image prune -a -f
-    docker volume prune -f
+    if yesno_box_yes "Do you want to remove $1?"
+    then
+        CONTAINER="$(docker container ls -a | grep "$1" | awk '{print $1}' | tail -1)"
+        if [ -z "$CONTAINER" ]
+        then
+            # Special solution if the container name is scrambled, then search for the actual name instead 
+            CONTAINER="$(docker container ls -a | grep "$2" | awk '{print $1}' | tail -1)"
+        fi
+        docker stop "$CONTAINER"
+        docker rm "$CONTAINER"
+        docker image prune -a -f
+        docker system prune -a -f
+    else
+        msg_box "OK, this script will now exit, but there's still leftovers to cleanup. You can run it again at any time."
+        exit
+    fi
 fi
 }
 
+# Remove selected Docker volume
+# docker_prune_volume ''
+docker_prune_volume() {
+if docker volume ls | grep -q "$1$"
+then
+    msg_box "Removing old Docker volume: $1
+You will be given the option to abort when you hit OK."
+    any_key "Press any key to continue. Press CTRL+C to abort"
+    docker volume rm "$1" -f
+fi
+}
+
+# Stop and remove selected docker-compose items (containers, networks, volumes) by up.
+# docker-compose_down "$OPNSDIR/docker-compose.yml" (absolute path to docker-compose.yml)
+docker-compose_down() {
+if [ -f "$1" ]
+then
+    cd "$(dirname "$1")"
+    if is_this_installed docker-compose
+    then
+        docker-compose down --volumes --rmi all
+    else
+        docker compose down --volumes --rmi all
+    fi
+    # Remove leftovers
+    docker system prune -a -f
+else
+    echo "Non-existing docker-compose file path, skipping..."
+fi
+}
 
 # Update specific Docker image
 # docker_update_specific 'vaultwarden' 'Vaultwarden' (docker conainter name = $1, the name in text = $2)
 docker_update_specific() {
 if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^$1$"
 then
-    docker run --rm --name temporary_watchtower -v /var/run/docker.sock:/var/run/docker.sock containrrr/watchtower --cleanup --run-once "$1"
+    local image_id && image_id=$(docker inspect -f '{{.Image}}' "$1")
+    if docker run --rm --name temporary_watchtower -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/nicholas-fedor/watchtower:latest --cleanup --run-once "$1" && [ "$(docker inspect -f '{{.Image}}' "$1")" != "$image_id" ]
+    then
+        print_text_in_color "$IGreen" "$2 docker image just got updated!"
+        echo "Docker image just got updated! We just updated $2 docker image automatically! $(date +%Y%m%d)" >> "$VMLOGS"/update.log
+    fi
+fi
+}
+# docker-compose_update 'fulltextsearch-elasticsearch' 'Full Text Search' "$FTSDIR"
+# (docker conainter name = $1, the name in text = $2 , docker-compose directory = $3)
+docker-compose_update() {
+if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^$1$"
+then
+    cd "$3"
+    docker compose pull
+    docker compose up -d --remove-orphans
+    docker image prune -a -f
     print_text_in_color "$IGreen" "$2 docker image just got updated!"
     echo "Docker image just got updated! We just updated $2 docker image automatically! $(date +%Y%m%d)" >> "$VMLOGS"/update.log
 fi
@@ -1646,10 +2058,14 @@ printf "%b%s%b\n" "$1" "$2" "$Color_Off"
 }
 
 # Apply patch
-# git_apply_patch 15992 server 16.0.2
+# App:
+# git_apply_patch "319" "fulltextsearch_elasticsearch" "27.1.1" "$NCPATH/apps/fulltextsearch_elasticsearch"
+# Server:
+# git_apply_patch "15992" "server" "16.0.2" "$NCPATH"
 # 1 = pull
 # 2 = repository
-# Nextcloud version
+# 3 = Nextcloud version
+# 4 = Folder on system
 git_apply_patch() {
 if [ -z "$NCVERSION" ]
 then
@@ -1659,7 +2075,7 @@ if [[ "$CURRENTVERSION" = "$3" ]]
 then
     curl_to_dir "https://patch-diff.githubusercontent.com/raw/nextcloud/${2}/pull" "${1}.patch" "/tmp"
     install_if_not git
-    cd "$NCPATH"
+    cd "${4}"
     if git apply --check /tmp/"${1}".patch >/dev/null 2>&1
     then
         print_text_in_color "$IGreen" "Applying patch https://github.com/nextcloud/${2}/pull/${1} ..."
@@ -1677,11 +2093,14 @@ fi
 home_sme_server() {
 # OLD DISKS: "Samsung SSD 860" || ST5000LM000-2AN1  || ST5000LM015-2E81
 # OLD MEMORY: BLS16G4 (Balistix Sport) || 18ASF2G72HZ (ECC)
-if lshw -c system | grep -q "NUC8i3BEH\|NUC10i3FNH\|PN50\|PN51"
+if lshw -c system | grep -q "NUC8i3BEH\|NUC10i3FNH\|PN50\|PN51\|PN52\|MGF8BSW"
 then
-    if lshw -c memory | grep -q "BLS16G4\|18ASF2G72HZ\|16ATF2G64HZ\|CT16G4SFD8266\|M471A4G43MB1\|9905744\|HMA82GS6JJR8N\|HMA82GS6CJR8N"
+    if lshw -c memory | grep -q "BLS16G4\|18ASF2G72HZ\|16ATF2G64HZ\|CT16G4SFD8266\|M471A4G43MB1\|9905744\|HMA82GS6JJR8N\|HMA82GS6CJR8N\|9905703-023\|9905744-110\|CBDAD5S560016G\|SODIMM"
     then
         if lshw -c disk | grep -q "ST2000LM015-2E81\|WDS400\|ST5000LM000-2AN1\|ST5000LM015-2E81\|Samsung SSD 860\|WDS500G1R0B"
+        then
+            NEXTCLOUDHOMESME=yes-this-is-the-home-sme-server
+        elif lshw -c storage | grep -q "SN700\|Micron\|SN7100"
         then
             NEXTCLOUDHOMESME=yes-this-is-the-home-sme-server
         fi
@@ -1780,11 +2199,56 @@ send_mail() {
     return 1
 }
 
+# Export the pool and import it again from the first location that works
+zpool_reimport() {
+local import_location
+local zfs_cache=/etc/zfs/zpool.cache
+local zfs_cache_backup="$zfs_cache.before-reimport"
+local zpool_guid
+zpool_guid=$(zpool get -H -o value guid "$POOLNAME")
+if [ -s "$zfs_cache" ]
+then
+    if ! cp -a "$zfs_cache" "$zfs_cache_backup"
+    then
+        return 1
+    fi
+fi
+if ! zpool export "$POOLNAME"
+then
+    # The pool is still imported, but a failed export can leave the dataset unmounted
+    zfs mount "$POOLNAME" 2>/dev/null
+    rm -f "$zfs_cache_backup"
+    return 1
+fi
+# Export removes the pool from the cache file, and zfs-import-scan is disabled.
+# Put it back, or a power cut before the import below leaves the pool missing at boot.
+if [ -f "$zfs_cache_backup" ]
+then
+    mv -f "$zfs_cache_backup" "$zfs_cache"
+fi
+partprobe -s >/dev/null 2>&1
+for import_location in "$@"
+do
+    udevadm settle
+    # By GUID, because another disk can have a pool with the same name
+    if zpool import -d "$import_location" "$zpool_guid" 2>/dev/null
+    then
+        return 0
+    fi
+done
+return 1
+}
+
+# True for one single disk imported from /dev/disk/by-uuid. It then shows the pool GUID as its name.
+zpool_disk_is_named_by_uuid() {
+[ "$(zpool list -vHP "$POOLNAME" 2>/dev/null | awk 'NR>1 {print $1}')" = "/dev/disk/by-uuid/$(zpool get -H -o value guid "$POOLNAME" 2>/dev/null)" ]
+}
+
 zpool_import_if_missing() {
 # ZFS needs to be installed
 if ! is_this_installed zfsutils-linux
 then
-    print_text_in_color "$IRed" "This function is only intened to be run if you have ZFS installed."
+    print_text_in_color "$IRed" "This function is only intended to be run if you have ZFS installed."
     return 1
 elif [ -z "$POOLNAME" ]
 then
@@ -1796,18 +2260,14 @@ if ! zpool list "$POOLNAME" >/dev/null 2>&1
 then
     zpool import -f "$POOLNAME"
 fi
-# Check if UUID is used
-if zpool list -v | grep sdb
+# Give the disk a name that is stable and can be expanded. sdb isn't stable, and a number comes from
+# an earlier import from /dev/disk/by-uuid. Never import from there: the UUID of a ZFS disk is the
+# pool GUID, which zpool reads as the pool itself instead of the disk. Expanding that name crashes
+# the ZFS module: https://github.com/openzfs/zfs/issues/19659
+if zpool list -vH "$POOLNAME" | awk 'NR>1 {print $1}' | grep -Eq '^(sdb[0-9]*|[0-9]+)$'
 then
-    # Get UUID
-    check_command partprobe -s
-    if fdisk -l /dev/sdb1 >/dev/null 2>&1
-    then
-        UUID_SDB1=$(blkid -o value -s UUID /dev/sdb1)
-    fi
-    # Export / import the correct way (based on UUID)
-    check_command zpool export "$POOLNAME"
-    check_command zpool import -d /dev/disk/by-uuid/"$UUID_SDB1" "$POOLNAME"
+    # by-id is empty on VMware without disk.EnableUUID
+    check_command zpool_reimport /dev/disk/by-id /dev/disk/by-path
 fi
 }
 
@@ -1815,7 +2275,7 @@ fi
 check_free_space() {
     if vgs &>/dev/null
     then
-        FREE_SPACE=$(vgs | grep ubuntu-vg | awk '{print $7}' | grep g | grep -oP "[0-9]+\.[0-9]" | sed 's|\.||')
+        FREE_SPACE=$(vgs | grep ubuntu-vg | awk '{print $7}' | grep g | grep -oP "[0-9]+[\.,][0-9]" | sed 's|[.,]||')
     fi
     if [ -z "$FREE_SPACE" ]
     then
@@ -1848,7 +2308,16 @@ does_snapshot_exist() {
 
 check_php() {
 print_text_in_color "$ICyan" "Getting current PHP-version..."
-GETPHP="$(php -v | grep -m 1 PHP | awk '{print $2}' | cut -d '-' -f1)"
+# Extract MAJOR.MINOR (e.g. "8.5") from `php -v`. Works for any future PHP version
+# without needing to extend a hardcoded list.
+GETPHP="$(php -v 2>/dev/null | grep -m 1 -oE '^PHP [0-9]+\.[0-9]+' | awk '{print $2}')"
+
+# Fallback: pick the highest /etc/php/X.Y directory if `php -v` failed (e.g. CLI not installed yet)
+if [ -z "$GETPHP" ] && [ -d /etc/php ]
+then
+    GETPHP="$(find /etc/php -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
+        | grep -E '^[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+fi
 
 if [ -z "$GETPHP" ]
 then
@@ -1856,25 +2325,7 @@ then
     exit 1
 fi
 
-if grep 7.0 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=7.0
-elif grep 7.1 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=7.1
-elif grep 7.2 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=7.2
-elif grep 7.3 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=7.3
-elif grep 7.4 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=7.4
-elif grep 8.0 <<< "$GETPHP" >/dev/null 2>&1
-then
-   export PHPVER=8.0
-fi
+export PHPVER="$GETPHP"
 
 # Export other PHP variables based on PHPVER
 export PHP_FPM_DIR=/etc/php/$PHPVER/fpm
@@ -1915,6 +2366,131 @@ Please keep in mind NOT to use the following ports as they are likely in use alr
 ${NONO_PORTS[*]}"
     return 1
 fi
+}
+
+add_trusted_key_and_repo() {
+    # EXAMPLE: add_trusted_key_and_repo "jcameron-key.asc" \
+    # "https://download.webmin.com" \
+    # "https://download.webmin.com/download/repository" \
+    # "sarge contrib" \
+    # "webmin-test.list"
+
+    # $1 = whatever.asc
+    # $2 = Key URL e.g. https://download.webmin.com
+    # $3 = Deb URL e.g. https://download.webmin.com/download/repository
+    # $4 = "$CODENAME $CODENAME main" (e.g. noble noble main)
+    # $5 = debpackage-name.list
+
+    # This function is only supported in the currently supported release
+    check_distro_version
+
+    # Do the magic
+    if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
+    then
+        # New recommended way not using apt-key
+        print_text_in_color "$ICyan" "Adding trusted key in /etc/apt/keyrings/$1..."
+        curl -sL "$2"/"$1" | tee -a /etc/apt/keyrings/"$1"
+        echo "deb [signed-by=/etc/apt/keyrings/$1] $3 $4" > "/etc/apt/sources.list.d/$5"
+        apt-get update -q4 & spinner_loading
+    elif version 20.04 "$DISTRO" 20.04.10
+    then
+        # Legacy way with apt-key
+        print_text_in_color "$ICyan" "Adding trusted key with apt-key..."
+        curl -sL "$2"/"$1" | apt-key add -
+        echo "deb $3 $4" > "/etc/apt/sources.list.d/$5"
+        apt-get update -q4 & spinner_loading
+    fi
+}
+
+major_versions_unsupported() {
+# Major versions unsupported
+if [[ "${CURRENTVERSION%%.*}" -le "$NCBAD" ]]
+then
+    msg_box "Please note that updates between multiple major versions are unsupported! Your situation is:
+Current version: $CURRENTVERSION
+Latest release: $NCVERSION
+It is best to keep your Nextcloud server upgraded regularly, and to install all point releases
+and major releases, as skipping releases increases the risk of errors. Major releases are
+16, 17, 18 and 19. Point releases are intermediate releases for each major release.
+For example, 18.0.5 and 19.0.2 are point releases.
+You can read more about Nextcloud releases here: https://github.com/nextcloud/server/wiki/Maintenance-and-Release-Schedule
+Please contact T&M Hansson IT AB to help you with upgrading between major versions.
+https://shop.hanssonit.se/product/upgrade-between-major-owncloud-nextcloud-versions/"
+    exit 1
+fi
+}
+
+## LOCAL REPOSITORY BACKUP FUNCTIONS
+# These functions provide fallback to a local clone when GitHub is unavailable
+
+# Clone or refresh local backup of repository
+# This runs during update to keep a fresh copy as fallback
+ensure_local_backup_repo() {
+    local BACKUP_REPO="$SCRIPTS/vm-repo-backup"
+    
+    # Check if we can reach GitHub before deleting existing backup
+    if ! site_200 github.com
+    then
+        print_text_in_color "$IYellow" "Cannot reach GitHub - keeping existing local backup"
+        return 1
+    fi
+    
+    # Install git if needed (after confirming we have internet)
+    install_if_not git
+    
+    # Remove old clone and get fresh copy
+    print_text_in_color "$ICyan" "Creating local backup of repository (in case of network issues)..."
+    rm -rf "$BACKUP_REPO"
+    
+    # Clone repository
+    if git clone --depth 1 --branch main \
+        https://github.com/nextcloud/vm.git "$BACKUP_REPO" &>/dev/null
+    then
+        chmod -R +rx "$BACKUP_REPO"
+        print_text_in_color "$IGreen" "✓ Local backup ready"
+        return 0
+    else
+        print_text_in_color "$IYellow" "Could not create local backup (continuing anyway)"
+        return 1
+    fi
+}
+
+# Try to copy file from local backup repository
+# Called when curl download fails (rate limits, network issues)
+try_local_backup() {
+    local url="$1"
+    local file="$2"
+    local dest_dir="$3"
+    local BACKUP_REPO="$SCRIPTS/vm-repo-backup"
+    
+    # Check if backup exists
+    if [ ! -d "$BACKUP_REPO" ]
+    then
+        return 1
+    fi
+    
+    # Convert URL to local path
+    # https://raw.githubusercontent.com/nextcloud/vm/main/apps/script.sh -> apps/script.sh
+    # https://raw.githubusercontent.com/nextcloud/vm/main -> (empty, root level)
+    local path_part
+    path_part=$(echo "$url" | sed 's|https://raw.githubusercontent.com/nextcloud/vm/main||' | sed 's|https://raw.githubusercontent.com/nextcloud/vm/master||' | sed 's|^/||')
+    
+    # If path_part is empty, we're downloading from root
+    if [ -z "$path_part" ]
+    then
+        local local_file="$BACKUP_REPO/$file"
+    else
+        local local_file="$BACKUP_REPO/$path_part/$file"
+    fi
+    
+    if [ -f "$local_file" ]
+    then
+        print_text_in_color "$IYellow" "⚠ GitHub unavailable, using local backup: $file"
+        cp "$local_file" "$dest_dir/$file"
+        return 0
+    else
+        return 1
+    fi
 }
 
 ## bash colors

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Webmin"
@@ -11,7 +11,7 @@ and lets you manage a system from the console or remotely.
 See the following page with standard modules for a list of all the functions built into Webmin: \
 https://webmin.com/standard.html"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -35,6 +35,11 @@ else
     apt-get autoremove -y
     rm -f /etc/apt/sources.list.d/webmin.list
     rm -f /etc/apt/trusted.gpg.d/webmin.gpg
+    rm -f /etc/apt/keyrings/jcameron-key.asc
+    rm -f /etc/apt/keyrings/developers-key.asc
+    sed -i '/webmin/d' /etc/apt/sources.list
+    apt-get clean all
+    apt-get update
     # Show successful uninstall if applicable
     removal_popup "$SCRIPT_NAME"
 fi
@@ -48,15 +53,33 @@ install_if_not libauthen-pam-perl
 install_if_not libpam-runtime
 install_if_not libio-pty-perl
 install_if_not apt-show-versions
-install_if_not python2
+install_if_not unzip
+install_if_not shared-mime-info
+install_if_not zip
+
+# https://github.com/webmin/webmin/issues/1169
+apt-get clean all
+apt-get update -q4 & spinner_loading
 
 # Install Webmin
-curl_to_dir http://www.webmin.com "jcameron-key.asc" "$SCRIPTS"
-check_command apt-key --keyring /etc/apt/trusted.gpg.d/webmin.gpg add "$SCRIPTS/jcameron-key.asc"
-rm -f "$SCRIPTS/jcameron-key.asc"
-echo "deb https://download.webmin.com/download/repository sarge contrib" > /etc/apt/sources.list.d/webmin.list
-apt-get update -q4 & spinner_loading
+# The old repository (sarge) is signed with a DSA-1024 key which apt rejects, so use the new one
+# https://webmin.com/download/
+# Remove the list from upstream's webmin-setup-repo.sh, apt fails if the same repo has a different signed-by
+rm -f /etc/apt/sources.list.d/webmin-stable.list
+add_trusted_key_and_repo "developers-key.asc" \
+"https://download.webmin.com" \
+"https://download.webmin.com/download/newkey/repository" \
+"stable contrib" \
+"webmin.list"
 install_if_not webmin
+
+# Check that Webmin was installed
+if ! is_this_installed webmin
+then
+    msg_box "Failed to install $SCRIPT_NAME.
+Please report this to $ISSUES"
+    exit 1
+fi
 
 print_text_in_color "$ICyan" "Configuring Webmin..."
 # redirect access on http to https

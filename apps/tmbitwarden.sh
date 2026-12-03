@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Bitwarden"
@@ -10,7 +10,7 @@ The Bitwarden platform offers a variety of client applications including a \
 web interface, desktop applications, browser extensions, mobile apps, and a CLI. 
 Bitwarden offers a cloud-hosted service as well as the ability to deploy the solution on-premises."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -65,7 +65,6 @@ Please also report any issues regarding this script setup to $ISSUES"
 
 msg_box "The necessary preparations to run expose Bitwarden to the internet are:
 1. Please open port 443 and 80 and point to this server.
-(You will be asked if you want to use UPNP to open those ports automatically in the next step.)
 2. Please create a DNS record for your subdomain and point that to this server.
 3. Raise the amount of RAM to this server to at least 4 GB."
 
@@ -93,15 +92,15 @@ and to be able to generate a valid TLS certificate automatically with our own (t
 Basically:
 1. Enter the domain for Bitwarden
 2. Answer 'no' to the question if you want Let's Encrypt
-3. Enter your installation id and keys
-4. Continue to answer 'no' to everything related to SSL/TLS.
+3. Enter the name for your Database (could be anything)
+4. Enter your installation id and keys
+5. Continue to answer 'no' to everything related to SSL/TLS.
 
 Please have a look at how the questions are answered here if you are uncertain:
 https://imgur.com/a/3ytwvp6"
 
 # Install Docker
 install_docker
-install_if_not docker-compose
 
 # Create bitwarden user
 if ! id "$BITWARDEN_USER" >/dev/null 2>&1
@@ -155,7 +154,7 @@ check_command systemctl enable bitwarden
 # Install Bitwarden
 install_if_not curl
 check_command cd "$BITWARDEN_HOME"
-curl_to_dir "https://raw.githubusercontent.com/bitwarden/core/master/scripts" "bitwarden.sh" "$BITWARDEN_HOME"
+curl_to_dir "https://raw.githubusercontent.com/bitwarden/self-host/master" "bitwarden.sh" "$BITWARDEN_HOME"
 chmod +x "$BITWARDEN_HOME"/bitwarden.sh
 chown -R "$BITWARDEN_USER":"$BITWARDEN_USER" "$BITWARDEN_HOME"
 check_command sudo -u "$BITWARDEN_USER" ./bitwarden.sh install
@@ -181,7 +180,7 @@ USERGROUPID=$(id -g $BITWARDEN_USER)
 sed -i "s|database_docker_volume:.*|database_docker_volume: true|g" "$BITWARDEN_HOME"/bwdata/config.yml
 sed -i "s|LOCAL_UID=.*|LOCAL_UID=$USERID|g" "$BITWARDEN_HOME"/bwdata/env/uid.env
 sed -i "s|LOCAL_GID=.*|LOCAL_GID=$USERGROUPID|g" "$BITWARDEN_HOME"/bwdata/env/uid.env
-# Get Subdomain from config.yml and change it to https
+# Get subdomain from config.yml and change it to https
 SUBDOMAIN=$(grep ^url "$BITWARDEN_HOME"/bwdata/config.yml)
 SUBDOMAIN=${SUBDOMAIN##*url: http://}
 sed -i "s|^url: .*|url: https://$SUBDOMAIN|g" "$BITWARDEN_HOME"/bwdata/config.yml
@@ -190,7 +189,7 @@ check_command sudo -u "$BITWARDEN_USER" ./bitwarden.sh rebuild
 print_text_in_color "$ICyan" "Starting Bitwarden for the first time, please be patient..."
 check_command sudo -u "$BITWARDEN_USER" ./bitwarden.sh start
 # We don't need this for Bitwarden to start, but it's a great way to find out if the DB is online or not.
-countdown "Waiting for the DB to come online..." 5
+countdown "Waiting for the DB to come online..." 15
 check_command sudo -u "$BITWARDEN_USER" ./bitwarden.sh updatedb
 
 # Produce reverse-proxy config and get lets-encrypt certificate
@@ -201,25 +200,14 @@ edited the DNS settings for $SUBDOMAIN, and opened port 80 and 443 \
 directly to this servers IP. A full extensive guide can be found here:
 https://www.techandme.se/open-port-80-443
 
-This can be done automatically if you have UPNP enabled in your firewall/router.
-You will be offered to use UPNP in the next step.
-
 PLEASE NOTE:
 Using other ports than the default 80 and 443 is not supported, \
 though it may be possible with some custom modification:
 https://help.nextcloud.com/t/domain-refused-to-connect-collabora/91303/17"
 
-if yesno_box_no "Do you want to use UPNP to open port 80 and 443?"
-then
-    unset FAIL
-    open_port 80 TCP
-    open_port 443 TCP
-    cleanup_open_port
-fi
-
 # Curl the lib another time to get the correct HTTPS_CONF
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check if $SUBDOMAIN exists and is reachable
 print_text_in_color "$ICyan" "Checking if $SUBDOMAIN exists and is reachable..."
@@ -240,8 +228,8 @@ a2enmod ssl
 a2enmod headers
 a2enmod remoteip
 
-# Only add TLS 1.3 on Ubuntu later than 20.04
-if version 20.04 "$DISTRO" 20.04.10
+# Only add TLS 1.3 on supported Ubuntu releases
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
 then
     TLS13="+TLSv1.3"
 fi
@@ -320,7 +308,7 @@ then
     # Generate DHparams cipher
     if [ ! -f "$DHPARAMS_SUB" ]
     then
-        openssl dhparam -dsaparam -out "$DHPARAMS_SUB" 4096
+        openssl dhparam -out "$DHPARAMS_SUB" 2048
     fi
     print_text_in_color "$IGreen" "Certs are generated!"
     a2ensite "$SUBDOMAIN.conf"

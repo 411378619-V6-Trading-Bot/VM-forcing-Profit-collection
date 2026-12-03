@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="System Restore"
 SCRIPT_EXPLAINER="This script let's you restore your system- and boot-partition to a previous state."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -64,7 +64,7 @@ Please do that before you can view backups."
     exit 1
 fi
 # Get needed variables
-ENCRYPTION_KEY="$(grep "ENCRYPTION_KEY=" "$DAILY_BACKUP_FILE" | sed 's|.*ENCRYPTION_KEY="||;s|"||')"
+ENCRYPTION_KEY="$(grep "ENCRYPTION_KEY=" "$DAILY_BACKUP_FILE" | sed "s|.*ENCRYPTION_KEY=||;s|'||g;s|\"||g")"
 DAILY_BACKUP_MOUNTPOINT="$(grep "BACKUP_MOUNTPOINT=" "$DAILY_BACKUP_FILE" | sed 's|.*BACKUP_MOUNTPOINT="||;s|"||')"
 DAILY_BACKUP_TARGET="$(grep "BACKUP_TARGET_DIRECTORY=" "$DAILY_BACKUP_FILE" | sed 's|.*BACKUP_TARGET_DIRECTORY="||;s|"||')"
 if [ -z "$ENCRYPTION_KEY" ] || [ -z "$DAILY_BACKUP_FILE" ] || [ -z "$DAILY_BACKUP_FILE" ]
@@ -113,11 +113,15 @@ then
     then
         exit 1
     fi
+    rm -f /run/DAILY_BACKUP_CREATION_SUCCESSFUL
     export SKIP_DAILY_BACKUP_CHECK=1
     bash "$DAILY_BACKUP_FILE"
-    if ! yesno_box_no "Was the backup successfully? If yes, we will continue with the restore script now."
+    if ! [ -f "/run/DAILY_BACKUP_CREATION_SUCCESSFUL" ]
     then
-        exit 1
+        if ! yesno_box_no "It seems like the backup was not successful. Do you want to continue nonetheless? (Not recommended!)"
+        then
+            exit 1
+        fi
     fi
 fi
 
@@ -431,7 +435,8 @@ done
 
 # Exclude some dirs; mnt, media, sys, prob don't need to be excluded because of the usage of --one-file-system flag
 EXCLUDED_DIRECTORIES=(home/*/.cache root/.cache root/.config/borg var/cache \
-lost+found run var/run tmp var/tmp etc/lvm/archive snap "home/plex/config/Library/Application Support/Plex Media Server/Cache")
+lost+found run var/run tmp var/tmp etc/lvm/archive snap "home/plex/config/Library/Application Support/Plex Media Server/Cache" \
+home/plex/jellyfin/cache)
 
 # Allow to disable restoring of Previews
 if ! yesno_box_yes "Do you want to restore Nextclouds previews? This might slow down the restore process by a lot.
@@ -449,6 +454,7 @@ done
 
 # Inform user
 if ! yesno_box_no "Are you sure that you want to restore your system to the selected state?
+Please note that this will also restore the Bitwarden RS/Vaultwarden/Bitwarden database so newly created passwords that were created in the meantime since this backup will get deleted.
 If you select 'Yes', we will start the restore process!"
 then
     umount /tmp/borgsystem
@@ -479,10 +485,20 @@ systemctl stop postgresql
 
 # Restore the system partition
 print_text_in_color "$ICyan" "Restoring the files..."
-if ! rsync --stats --archive --human-readable --delete --one-file-system \
+if ! rsync --archive --human-readable --delete --one-file-system \
 -vv "${EXCLUDE_DIRS[@]}" /tmp/borgsystem/system/ /
 then
-    msg_box "Something failed while restoring the system partition."
+    SYSTEM_RESTORE_FAILED=1
+fi
+
+# Restore the boot partition
+if ! rsync --archive --human-readable -vv --delete /tmp/borgboot/boot/ /boot
+then
+    if [ "$SYSTEM_RESTORE_FAILED" = 1 ]
+    then
+        msg_box "Something failed while restoring the system partition."
+    fi
+    msg_box "Something failed while restoring the boot partition."
     umount /tmp/borgsystem
     umount /tmp/borgboot
     umount /tmp/borgncdata &>/dev/null
@@ -490,10 +506,9 @@ then
     exit 1
 fi
 
-# Restore the boot partition
-if ! rsync --stats --archive --human-readable -vv --delete /tmp/borgboot/boot/ /boot
+if [ "$SYSTEM_RESTORE_FAILED" = 1 ]
 then
-    msg_box "Something failed while restoring the boot partition."
+    msg_box "Something failed while restoring the system partition."
     umount /tmp/borgsystem
     umount /tmp/borgboot
     umount /tmp/borgncdata &>/dev/null
@@ -504,7 +519,7 @@ fi
 # Restore the ncdata partition
 if [ -n "$NCDATA_ARCHIVE_EXISTS" ]
 then
-    if ! rsync --stats --archive --human-readable --delete --one-file-system \
+    if ! rsync --archive --human-readable --delete --one-file-system \
 -vv "${PREVIEW_EXCLUDED[*]}" /tmp/borgncdata/ncdata/ /mnt/ncdata
     then
         msg_box "Something failed while restoring the ncdata partition."

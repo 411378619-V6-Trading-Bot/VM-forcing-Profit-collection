@@ -2,9 +2,9 @@
 true
 SCRIPT_NAME="Activate TLS"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -23,11 +23,10 @@ else
     msg_box "Before we begin the installation of your TLS certificate you need to:
 
 1. Have a domain like: cloud.example.com
-If you want to get a domain at a fair price, please check this out: https://store.binero.se/?lang=en-US
+If you want to get a domain at a fair price, please check this out: https://www.websupport.se/en/
 
 2. Open port 80 and 443 against this servers IP address: $ADDRESS.
 Here is a guide: https://www.techandme.se/open-port-80-443
-It's also possible to automatically open ports with UPNP, if you have that enabled in your firewall/router.
 
 PLEASE NOTE:
 This script can be run again by executing: sudo bash $SCRIPTS/menu.sh, and choose 'Server Configuration' --> 'Activate TLS'"
@@ -39,7 +38,7 @@ bash /var/scripts/menu.sh and choose 'Server Configuration' --> 'Activate TLS'"
         exit
     fi
 
-    if ! yesno_box_yes "Have you opened port 80 and 443 in your router, or are you using UPNP?"
+    if ! yesno_box_yes "Have you opened port 80 and 443 in your router?"
     then
         msg_box "OK, but if you want to run this script later, just execute this in your CLI: sudo \
 bash /var/scripts/menu.sh and choose 'Server Configuration' --> 'Activate TLS'"
@@ -62,23 +61,12 @@ if [ -z "$DEDYNDOMAIN" ]
 then
    msg_box "Before continuing, please make sure that you have you have edited the DNS settings for $TLSDOMAIN, \
 and opened port 80 and 443 directly to this servers IP. A full extensive guide can be found here:
-https://www.techandme.se/open-port-80-443
-
-This can be done automatically if you have UPNP enabled in your firewall/router. \
-You will be offered to use UPNP in the next step."
-
-    if yesno_box_no "Do you want to use UPNP to open port 80 and 443?"
-    then
-        unset FAIL
-        open_port 80 TCP
-        open_port 443 TCP
-        cleanup_open_port
-    fi
+https://www.techandme.se/open-port-80-443"
 fi
 
 # Curl the lib another time to get the correct https_conf
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check if $TLSDOMAIN exists and is reachable
 echo
@@ -115,10 +103,39 @@ fi
 # To get the correct version for the Apache conf file
 check_php
 
-# Only add TLS 1.3 on Ubuntu later than 20.04
-if version 20.04 "$DISTRO" 20.04.10
+# Only add TLS 1.3 on supported Ubuntu releases
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
 then
     TLS13="+TLSv1.3"
+fi
+
+# Fix zero file sizes
+# See https://github.com/nextcloud/server/issues/3056
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
+then
+    SETENVPROXY="SetEnv proxy-sendcl 1"
+fi
+
+# Install Brotli
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
+then
+    if ! [ -f /etc/apache2/conf-available/brotli.conf ]
+    then
+        # Install needed packaages
+        install_if_not brotli
+
+        # Add the config
+        {
+            echo "# Brotli support"
+            echo "<IfModule mod_brotli.c>"
+            echo "    AddOutputFilterByType BROTLI_COMPRESS text/html text/plain text/xml text/css text/javascript application/x-javascript application/javascript application/json application/x-font-ttf application/vnd.ms-fontobject image/x-icon"
+            echo "</IfModule>"
+        } > /etc/apache2/conf-available/brotli.conf
+
+        # Enable the config
+        a2enmod brotli
+        a2enconf brotli
+    fi
 fi
 
 # Generate nextcloud_tls_domain.conf
@@ -130,7 +147,7 @@ then
     cat << TLS_CREATE > "$tls_conf"
 <VirtualHost *:80>
     RewriteEngine On
-    RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+    RewriteRule ^(.*)$ https://%{HTTP_HOST}\$1 [END,NE,R=permanent]
 </VirtualHost>
 
 <VirtualHost *:443>
@@ -149,7 +166,7 @@ then
     SSLEngine               on
     SSLCompression          off
     SSLProtocol             -all +TLSv1.2 $TLS13
-    SSLCipherSuite          ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384 
+    SSLCipherSuite          ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384
     SSLHonorCipherOrder     off
     SSLSessionTickets       off
     ServerSignature         off
@@ -159,27 +176,40 @@ then
     CustomLog \${APACHE_LOG_DIR}/access.log combined
     ErrorLog \${APACHE_LOG_DIR}/error.log
 
+    # Document root folder
     DocumentRoot $NCPATH
 
+    # The Nextcloud folder
     <Directory $NCPATH>
     Options Indexes FollowSymLinks
     AllowOverride All
     Require all granted
     Satisfy Any
+    # This is to include all the Nextcloud rules due to that we use PHP-FPM and .htaccess aren't read
+    Include $NCPATH/.htaccess
+    </Directory>
+
+    # Deny access to your data directory
+    <Directory $NCDATA>
+    Require all denied
+    </Directory>
+
+    # Deny access to the Nextcloud config folder
+    <Directory $NCPATH/config/>
+    Require all denied
     </Directory>
 
     <IfModule mod_dav.c>
     Dav off
     </IfModule>
 
-    SetEnv HOME $NCPATH
-    SetEnv HTTP_HOME $NCPATH
-
-    # The following lines prevent .htaccess and .htpasswd files from being
-    # viewed by Web clients.
+    # The following lines prevent .htaccess and .htpasswd files from being viewed by Web clients.
     <Files ".ht*">
     Require all denied
     </Files>
+
+    SetEnv HOME $NCPATH
+    SetEnv HTTP_HOME $NCPATH
 
     # Disable HTTP TRACE method.
     TraceEnable off
@@ -195,8 +225,8 @@ then
 
 ### LOCATION OF CERT FILES ###
 
-    SSLCertificateChainFile $CERTFILES/$TLSDOMAIN/chain.pem
-    SSLCertificateFile $CERTFILES/$TLSDOMAIN/cert.pem
+    # SSLCertificateChainFile $CERTFILES/$TLSDOMAIN/chain.pem
+    SSLCertificateFile $CERTFILES/$TLSDOMAIN/fullchain.pem
     SSLCertificateKeyFile $CERTFILES/$TLSDOMAIN/privkey.pem
     SSLOpenSSLConfCmd DHParameters $DHPARAMS_TLS
 </VirtualHost>
@@ -204,6 +234,7 @@ then
 ### EXTRAS ###
     SSLUseStapling On
     SSLStaplingCache "shmcb:logs/ssl_stapling(32768)"
+    $SETENVPROXY
 TLS_CREATE
 fi
 
@@ -223,9 +254,12 @@ then
     if certbot certonly --manual --text --key-type ecdsa --renew-by-default --server https://acme-v02.api.letsencrypt.org/directory --no-eff-email --agree-tos --preferred-challenges dns --manual-auth-hook "$SCRIPTS"/deSEC/hook.sh --manual-cleanup-hook "$SCRIPTS"/deSEC/hook.sh -d "$DEDYNDOMAIN"
     then
         # Generate DHparams cipher
-        if [ ! -f "$DHPARAMS_TLS" ]
+        if [ -f "$DHPARAMS_TLS" ]
         then
-            openssl dhparam -dsaparam -out "$DHPARAMS_TLS" 4096
+            rm -f "$DHPARAMS_TLS"
+            openssl dhparam -out "$DHPARAMS_TLS" 2048
+        else
+            openssl dhparam -out "$DHPARAMS_TLS" 2048
         fi
         # Choose which port for public access
         msg_box "You will now be able to choose which port you want to put your Nextcloud on for public access.\n
@@ -283,24 +317,31 @@ else
         if [ -d "$CERTFILES" ]
         then
             # Generate DHparams cipher
-            if [ ! -f "$DHPARAMS_TLS" ]
+            if [ -f "$DHPARAMS_TLS" ]
             then
-                openssl dhparam -dsaparam -out "$DHPARAMS_TLS" 4096
+                rm -f "$DHPARAMS_TLS"
+                openssl dhparam -out "$DHPARAMS_TLS" 2048
+            else
+                openssl dhparam -out "$DHPARAMS_TLS" 2048
             fi
             # Activate new config
             check_command bash "$SCRIPTS/test-new-config.sh" "$TLSDOMAIN.conf"
-            msg_box "This cert will expire in 90 days if you don't renew it.
-There are several ways of renewing this cert and here are some tips and tricks:
-https://goo.gl/c1JHR0
-To do your job a little bit easier we have added a auto renew script as a cronjob.
-If you need to edit the crontab please type: crontab -u root -e
-If you need to edit the script itself, please check: $SCRIPTS/letsencryptrenew.sh
-Feel free to contribute to this project: https://goo.gl/3fQD65"
+            msg_box "Please remember to keep port 80 (and 443) open so that Let's Encrypt can do
+the automatic renewal of your cert. If port 80 is closed the cert will expire in 3 months!
 
-            msg_box "Please remember to keep port 80 (and 443) open so that Let's Encrypt can do \
-the automatic renewal of the cert. If port 80 is closed the cert will expire in 3 months.
-You don't need to worry about security as port 80 is directly forwarded to 443, so \
-no traffic will actually be on port 80, except for the forwarding to 443 (HTTPS)."
+We follow best practice standards and redirect all traffic from port 80 to 443. We also configured the TLS settings itself to be very secure.
+You can read more about what Let's Encrypt recommend here: https://letsencrypt.org/docs/allow-port-80/
+
+It's A+ grade security, see for yourself: https://www.ssllabs.com/ssltest/"
+
+msg_box "Let's Encrypt is 100% free. You can read more about it here:
+https://letsencrypt.org/about/
+
+Please consider showing them your gratitude:
+https://letsencrypt.org/become-a-sponsor/
+
+If you want to contribute to these scripts, have a look here:
+https://github.com/nextcloud/vm/tree/main/lets-encrypt"
             exit 0
         fi
     else

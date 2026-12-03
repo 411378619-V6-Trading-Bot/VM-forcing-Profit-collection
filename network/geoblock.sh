@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -10,7 +10,7 @@ Attention!
 Geoblock can break the certificate renewal via \"Let's encrypt!\" if done too strict!
 If you have problems with \"Let's encrypt!\", please uninstall geoblock first to see if that fixes those issues!"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -22,39 +22,137 @@ debug_mode
 root_check
 
 # Check if it is already configured
-if ! grep -q "^#Geoip-block" /etc/apache2/apache2.conf
+if [ ! -f "$GEOBLOCK_MOD_CONF" ] && [ ! -f "$GEOBLOCK_MOD" ] && ! grep -q "^#Geoip-block" /etc/apache2/apache2.conf
 then
     # Ask for installing
     install_popup "$SCRIPT_NAME"
 else
     # Ask for removal or reinstallation
     reinstall_remove_menu "$SCRIPT_NAME"
-    # Removal
+    # Remove Apache mod config
+    rm -f "$GEOBLOCK_MOD_CONF"
+    # Remove old database files
     find /var/scripts -type f -regex \
 "$SCRIPTS/202[0-9]-[01][0-9]-Maxmind-Country-IPv[46]\.dat" -delete
+    find "$GEOBLOCK_DIR" -type f -regex \
+"*.dat" -delete
+    rm -f "$GEOBLOCK_DIR"/IPInfo-Country.mmdb
+    # Remove old csv files
+    rm -f "$SCRIPTS/iso3166.csv"
+    rm -f "$SCRIPTS/country-codes.csv"
+    # Remove Apache2 mod
+    if [ -f "$GEOBLOCK_MOD" ]
+    then
+        a2dismod maxminddb
+        rm -f "$GEOBLOCK_MOD"
+        rm -f /usr/lib/apache2/modules/mod_maxminddb.so
+    fi
     if is_this_installed libapache2-mod-geoip
     then
         a2dismod geoip
         apt-get purge libapache2-mod-geoip -y
     fi
-    apt-get autoremove -y
-    sed -i "/^#Geoip-block-start/,/^#Geoip-block-end/d" /etc/apache2/apache2.conf
-    check_command systemctl restart apache2
+    # Remove PPA
+    if grep ^ /etc/apt/sources.list /etc/apt/sources.list.d/* | grep maxmind-ubuntu-ppa
+    then
+        install_if_not ppa-purge
+        yes | ppa-purge maxmind/ppa
+        rm -f /etc/apt/sources.list.d/maxmind*
+    fi
+    # Remove  Apache config
+    if grep "Geoip-block-start" /etc/apache2/apache2.conf
+    then
+        sed -i "/^#Geoip-block-start/,/^#Geoip-block-end/d" /etc/apache2/apache2.conf
+    fi
+    if [ -f "$GEOBLOCK_MOD_CONF" ]
+    then
+        a2disconf geoblock
+        rm -f "$GEOBLOCK_MOD_CONF"
+    fi
     # Show successful uninstall if applicable
     removal_popup "$SCRIPT_NAME"
+    # Make sure it's clean from unused packages and files
+    apt-get purge libmaxminddb0* libmaxminddb-dev* mmdb-bin* apache2-dev* -y
+    apt-get autoremove -y
+    check_command systemctl restart apache2
 fi
 
-# Install needed tools
-install_if_not libapache2-mod-geoip
+# Download GeoIP Databases
+if ! download_geoip_mmdb
+then
+   exit 1
+fi
 
-# Enable apache mod
-check_command a2enmod geoip rewrite
+##### GeoIP script (Apache Setup)
+# Install requirements
+yes | add-apt-repository ppa:maxmind/ppa
+apt-get update -q4 & spinner_loading
+install_if_not libmaxminddb0
+install_if_not libmaxminddb-dev
+install_if_not mmdb-bin
+install_if_not apache2-dev
+
+# Verify apxs is available after installing apache2-dev
+if ! command -v apxs2 >/dev/null 2>&1 && ! command -v apxs >/dev/null 2>&1
+then
+    msg_box "Error: apxs/apxs2 tool not found even after installing apache2-dev.
+
+This tool is required to compile the MaxMindDB Apache module.
+Please report this issue to: $ISSUES"
+    exit 1
+fi
+
+# maxminddb_module https://github.com/maxmind/mod_maxminddb
+cd /tmp
+curl_to_dir https://github.com/maxmind/mod_maxminddb/releases/download/1.2.0/ mod_maxminddb-1.2.0.tar.gz /tmp
+tar -xzf mod_maxminddb-1.2.0.tar.gz
+cd mod_maxminddb-1.2.0
+
+print_text_in_color "$ICyan" "Compiling MaxMindDB Apache module..."
+if ./configure
+then
+    if make
+    then
+        if make install
+        then
+            print_text_in_color "$IGreen" "MaxMindDB Apache module compiled and installed successfully!"
+        else
+            msg_box "Failed to install MaxMindDB module. Please report this to $ISSUES"
+            exit 1
+        fi
+    else
+        msg_box "Failed to compile MaxMindDB module. Please report this to $ISSUES"
+        exit 1
+    fi
+
+    # Delete conf made by module
+    rm -f /etc/apache2/mods-enabled/maxminddb.conf
+
+    # Check if module is enabled
+    if ! apachectl -M | grep -i "maxminddb"
+    then
+       msg_box "Couldn't load the Apache module for MaxMind after installation. Please report this to $ISSUES"
+       exit 1
+    fi
+
+    print_text_in_color "$IGreen" "MaxMindDB module loaded in Apache successfully!"
+
+    # Cleanup
+    cd /tmp
+    rm -rf mod_maxminddb-1.2.0 mod_maxminddb-1.2.0.tar.gz
+else
+    msg_box "Failed to configure MaxMindDB module compilation.
+
+This usually means apxs/apxs2 is not properly installed.
+Please report this issue to: $ISSUES"
+    exit 1
+fi
+
+# Enable modules
+check_command a2enmod rewrite remoteip maxminddb
+# Delete conf made by module
+rm -f /etc/apache2/mods-enabled/maxminddb.conf
 check_command systemctl restart apache2
-
-# Download newest dat files
-find /var/scripts -type f -regex \
-"$SCRIPTS/202[0-9]-[01][0-9]-Maxmind-Country-IPv[46]\.dat" -delete
-get_newest_dat_files
 
 # Restrict to countries and/or continents
 choice=$(whiptail --title "$TITLE"  --checklist \
@@ -71,23 +169,29 @@ fi
 if [[ "$choice" = *"Countries"* ]]
 then
     # Download csv file
-    if ! curl_to_dir "https://dev.maxmind.com/csv-files/codes" "iso3166.csv" "$SCRIPTS"
+    if ! curl_to_dir "https://raw.githubusercontent.com/datasets/country-codes/main/data" "country-codes.csv" "$SCRIPTS"
     then
-        msg_box "Could not download the iso3166.csv file.
+        msg_box "Could not download the country-codes.csv file.
 Please report this to $ISSUES"
         exit 1
     fi
 
+    # Extract country codes (column 10: ISO3166-1-Alpha-2) and
+    # names (column 41: official_name_en) from the CSV to CODE,"Name" format.
+    # Custom field parser handles quoted fields that contain commas.
+    awk 'NR>1{n=split($0,c,"");q=0;f=1;v="";for(i=1;i<=n;i++){if(c[i]=="\"")q=!q;else if(c[i]==","&&!q){if(f==10)code=v;if(f==41)name=v;f++;v=""}else v=v c[i]}if(f==10)code=v;if(f==41)name=v;if(code!=""&&name!="")print code",\""name"\""}' "$SCRIPTS/country-codes.csv" | sort > "$SCRIPTS/country-codes.csv.tmp"
+    mv "$SCRIPTS/country-codes.csv.tmp" "$SCRIPTS/country-codes.csv"
+
     # Get country names
-    COUNTRY_NAMES=$(sed 's|.*,"||;s|"$||' "$SCRIPTS/iso3166.csv")
+    COUNTRY_NAMES=$(sed 's|.*,"||;s|"$||' "$SCRIPTS/country-codes.csv")
     mapfile -t COUNTRY_NAMES <<< "$COUNTRY_NAMES"
 
     # Get country codes
-    COUNTRY_CODES=$(sed 's|,.*||' "$SCRIPTS/iso3166.csv")
+    COUNTRY_CODES=$(sed 's|,.*||' "$SCRIPTS/country-codes.csv")
     mapfile -t COUNTRY_CODES <<< "$COUNTRY_CODES"
 
     # Remove the csv file since no longer needed
-    check_command rm "$SCRIPTS/iso3166.csv"
+    check_command rm "$SCRIPTS/country-codes.csv"
 
     # Check if both arrays match
     if [ "${#COUNTRY_NAMES[@]}" != "${#COUNTRY_CODES[@]}" ]
@@ -158,24 +262,44 @@ then
     mapfile -t choice <<< "$choice"
 fi
 
-GEOIP_CONF="#Geoip-block-start - Please don't remove or change this line
-<IfModule mod_geoip.c>
-  GeoIPEnable On
-  GeoIPDBFile /usr/share/GeoIP/GeoIP.dat
-  GeoIPDBFile /usr/share/GeoIP/GeoIPv6.dat
+# Create conf
+cat << GEOBLOCKCONF_CREATE > "$GEOBLOCK_MOD_CONF"
+<IfModule mod_maxminddb.c>
+  MaxMindDBEnable On
+
+  # Check for IPinfo mmdb
+  <IfFile "$GEOBLOCK_DIR/IPInfo-Country.mmdb">
+    MaxMindDBFile DB $GEOBLOCK_DIR/IPInfo-Country.mmdb
+    MaxMindDBEnv MM_CONTINENT_CODE DB/continent
+    MaxMindDBEnv MM_COUNTRY_CODE DB/country
+  </IfFile>
+  # Check for Maxmind mmdb
+  <IfFile "$GEOBLOCK_DIR/GeoLite2-Country.mmdb">
+    MaxMindDBFile DB $GEOBLOCK_DIR/GeoLite2-Country.mmdb
+    MaxMindDBEnv MM_CONTINENT_CODE DB/continent/code
+    MaxMindDBEnv MM_COUNTRY_CODE DB/country/iso_code
+  </IfFile>
 </IfModule>
-<Location />\n"
+
+  # Geoblock rules
+GEOBLOCKCONF_CREATE
+
+# Add <Location> parameters to maxmind conf
+echo "<Location />" >> "$GEOBLOCK_MOD_CONF"
 for continent in "${choice[@]}"
 do
-    GEOIP_CONF+="  SetEnvIf GEOIP_CONTINENT_CODE    $continent AllowCountryOrContinent\n"
-    GEOIP_CONF+="  SetEnvIf GEOIP_CONTINENT_CODE_V6 $continent AllowCountryOrContinent\n"
+    echo "  SetEnvIf MM_CONTINENT_CODE    $continent AllowCountryOrContinent" >> "$GEOBLOCK_MOD_CONF"
 done
 for country in "${selected_options[@]}"
 do
-    GEOIP_CONF+="  SetEnvIf GEOIP_COUNTRY_CODE    $country AllowCountryOrContinent\n"
-    GEOIP_CONF+="  SetEnvIf GEOIP_COUNTRY_CODE_V6 $country AllowCountryOrContinent\n"
+    echo "  SetEnvIf MM_COUNTRY_CODE    $country AllowCountryOrContinent" >> "$GEOBLOCK_MOD_CONF"
 done
-GEOIP_CONF+="  Allow from env=AllowCountryOrContinent
+echo "  Allow from env=AllowCountryOrContinent" >> "$GEOBLOCK_MOD_CONF"
+
+# Add allow rules to maxmind conf
+cat << GEOBLOCKALLOW_CREATE >> "$GEOBLOCK_MOD_CONF"
+
+  # Specifically allow this
   Allow from 127.0.0.1/8
   Allow from 192.168.0.0/16
   Allow from 172.16.0.0/12
@@ -186,13 +310,18 @@ GEOIP_CONF+="  Allow from env=AllowCountryOrContinent
   Order Deny,Allow
   Deny from all
 </Location>
-#Geoip-block-end - Please don't remove or change this line"
 
-# Write everything to the file
-echo -e "$GEOIP_CONF" >> /etc/apache2/apache2.conf
+  # Logs
+  LogLevel info
+  CustomLog "$VMLOGS/geoblock_access.log" common
+GEOBLOCKALLOW_CREATE
 
-check_command systemctl restart apache2
+# Enable config
+check_command a2enconf geoblock
 
-msg_box "GeoBlock was successfully configured"
-
-exit
+if check_command systemctl restart apache2
+then
+    msg_box "GeoBlock was successfully configured"
+else
+    msg_box "Something went wrong, please check Apache error logs."
+fi

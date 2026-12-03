@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Set Cookie Lifetime"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 print_text_in_color "$ICyan" "Configuring Cookie Lifetime timeout..."
 
@@ -82,4 +82,5 @@ esac
 # Set the value
 nextcloud_occ config:system:set remember_login_cookie_lifetime --value="$COOKIE_LIFETIME"
 nextcloud_occ config:system:set session_lifetime --value="$COOKIE_LIFETIME"
+nextcloud_occ config:system:set session_keepalive --value="false"
 msg_box "Cookie Lifetime is now successfully set to $COOKIE_LIFETIME seconds."

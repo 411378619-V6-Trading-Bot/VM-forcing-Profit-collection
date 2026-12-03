@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -10,7 +10,7 @@ It helps you manage all SMB-users and SMB-shares.
 As bonus feature you can automatically mount the chosen directories to Nextcloud and \
 create Nextcloud users with the same credentials like your SMB-users."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -898,7 +898,7 @@ If you choose 'yes', we will install a needed PHP-plugin, the files_inotify app 
 Please note, that this will need around 1 KB additional RAM per folder.
 We will set the max folder variable to 524288 which will be around 500 MB \
 of additionally needed RAM if you have so many folders.
-If you have more folders, you will need to raise this value manually inside '/etc/sysctl.conf'.
+If you have more folders, you will need to raise this value manually inside '/etc/sysctl.d/90-inotify.conf'.
 Please also note, that this max folder variable counts for all \
 external storages for which the inotify option gets activated.
 We please you to do the math yourself if the number is high enough for your setup."
@@ -907,7 +907,7 @@ We please you to do the math yourself if the number is high enough for your setu
     fi
 
     # Install the inotify PHP extension
-    # https://github.com/icewind1991/files_inotify/blob/master/README.md
+    # https://github.com/icewind1991/files_inotify/blob/main/README.md
     if ! pecl list | grep -q inotify
     then 
         print_text_in_color "$ICyan" "Installing the PHP inotify extension..."
@@ -928,11 +928,11 @@ We please you to do the math yourself if the number is high enough for your setu
     # Set fs.inotify.max_user_watches to 524288
     # https://unix.stackexchange.com/questions/13751/kernel-inotify-watch-limit-reached
     # https://github.com/guard/listen/wiki/Increasing-the-amount-of-inotify-watchers
-    if ! grep -q "fs.inotify.max_user_watches" /etc/sysctl.conf
+    if ! grep -qs "fs.inotify.max_user_watches" /etc/sysctl.d/90-inotify.conf
     then
         print_text_in_color "$ICyan" "Setting the max folder variable to 524288..."
-        echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.conf
-        sudo sysctl -p
+        echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-inotify.conf
+        sudo sysctl -p /etc/sysctl.d/90-inotify.conf
     fi
 
     # Create syslog for files_inotify
@@ -1367,9 +1367,12 @@ do
     if [ -n "\$CACHE" ]
     then
         SMB_PATH=\$(echo "\$CACHE" | grep "path =" | grep -oP '/.*')
-        if [ -d "\$SMB_PATH" ] && [ -d "\$SMB_PATH/.recycle/" ]
+        # The share is writable by users, so never follow a .recycle symlink.
+        # find -P without a trailing slash does not dereference the start point.
+        if [ -d "\$SMB_PATH" ] && [ ! -L "\$SMB_PATH" ] && [ ! -L "\$SMB_PATH/.recycle" ] && [ -d "\$SMB_PATH/.recycle" ]
         then
-            find "\$SMB_PATH/.recycle/" -type f -atime +2 -delete
+            find -P "\$SMB_PATH/.recycle" -xdev -type f -atime +2 -delete
+            find -P "\$SMB_PATH/.recycle" -xdev -empty -delete
         fi
     fi
     count=\$((count+1))
@@ -1417,8 +1420,9 @@ $CHECKLIST_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4)
         CACHE=$(sed -n "/^#SMB$count-start/,/^#SMB$count-end/p" "$SMB_CONF")
         if [ -n "$CACHE" ]
         then
-            SMB_PATH="$(echo "$CACHE" | grep "path =" | grep -oP '/.*')/.recycle/"
-            if [ -d "$SMB_PATH" ]
+            # No trailing slash, so that a .recycle symlink is never dereferenced
+            SMB_PATH="$(echo "$CACHE" | grep "path =" | grep -oP '/.*')/.recycle"
+            if [ -d "$SMB_PATH" ] && [ ! -L "$SMB_PATH" ]
             then
                 FOLDER_SIZE="$(du -sh "$SMB_PATH" | awk '{print $1}')"
             else
@@ -1447,10 +1451,17 @@ $CHECKLIST_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4)
     mapfile -t selected_options <<< "$selected_options"
     for element in "${selected_options[@]}"
     do
+        element="${element%/}"
+        if [ -L "$element" ]
+        then
+            print_text_in_color "$IRed" "Skipping $element because it is a symlink."
+            continue
+        fi
         print_text_in_color "$ICyan" "Emptying $element"
         if [ -d "$element" ]
         then
-            rm -r "$element"
+            # rm -r does not follow symlinks below the given path
+            rm -r --one-file-system "$element"
         fi
     done
     msg_box "All selected recycle folders were emptied!

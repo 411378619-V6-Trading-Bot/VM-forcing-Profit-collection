@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Additional Apps Menu"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -38,25 +38,24 @@ fi
 choice=$(whiptail --title "$TITLE" --checklist \
 "Which apps do you want to install?\n\nAutomatically configure and install selected apps
 $CHECKLIST_GUIDE\n\n$RUN_LATER_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
-"Documentserver" "(OnlyOffice or Collabora - Docker or Integrated)" OFF \
-"Bitwarden" "(External password manager)" OFF \
+"Documentserver" "(EuroOffice or Collabora - Docker or Integrated)" OFF \
+"Bitwarden" "(External password manager) [4GB RAM]" OFF \
 "Fail2ban  " "(Extra Bruteforce protection)" "$STARTUP_SWITCH" \
-"PreviewGenerator" "(Pre-generate previews for Nextcloud)" "$STARTUP_SWITCH" \
-"Webmin" "(Server GUI like Cpanel)" "$STARTUP_SWITCH" \
-"Adminer" "(PostgreSQL GUI)" OFF \
+"Recognize" "(Use [local] AI on your photos in Nextcloud) [8GB RAM]" OFF \
+"Imaginary" "(Generate image previews for Nextcloud) [4GB RAM]" "$STARTUP_SWITCH" \
+"Webmin" "(Server GUI like Cpanel)" OFF \
+"Talk" "(Video calls and chat for Nextcloud - requires port 3478)" "$STARTUP_SWITCH" \
+"SMB-mount" "(Mount SMB-shares from your local network)" OFF \
+"AdminNeo" "(PostgreSQL GUI)" OFF \
 "LDAP" "(Windows Active directory for Nextcloud)" OFF \
 "Notify Push" "(High Performance Files Backend for Nextcloud)" OFF \
-"Talk" "(Video calls and chat for Nextcloud)" OFF \
 "Netdata" "(Real-time server monitoring in Web GUI)" OFF \
-"FullTextSearch" "(Elasticsearch for Nextcloud [2GB RAM])" OFF \
+"FullTextSearch" "(Search for text inside documents [6GB RAM])" OFF \
 "BPYTOP" "(Real-time server monitoring in CLI)" OFF \
 "ClamAV" "(Antivirus for Nextcloud and files)" OFF \
 "Midnight Commander" "(CLI file manager)" OFF \
 "Pico CMS" "(Lightweight CMS integration in Nextcloud)" OFF \
-"Whiteboard" "(Whiteboard for Nextcloud)" OFF \
-"Extract" "(Archive extraction for Nextcloud)" OFF \
-"Face Recognition" "(Scan your photos for faces in Nextcloud)" OFF \
-"SMB-mount" "(Mount SMB-shares from your local network)" OFF 3>&1 1>&2 2>&3)
+"Whiteboard" "(Whiteboard for Nextcloud)" OFF 3>&1 1>&2 2>&3)
 
 case "$choice" in
     *"Documentserver"*)
@@ -71,17 +70,13 @@ case "$choice" in
         print_text_in_color "$ICyan" "Downloading the Fail2ban Menu..."
         run_script MENU fail2ban_menu
     ;;&
-    *"Adminer"*)
-        print_text_in_color "$ICyan" "Downloading the Adminer script..."
-        run_script APP adminer
+    *"AdminNeo"*)
+        print_text_in_color "$ICyan" "Downloading the AdminNeo script..."
+        run_script APP adminneo
     ;;&
     *"ClamAV"*)
         print_text_in_color "$ICyan" "Downloading the ClamAV script..."
         run_script APP clamav
-    ;;&
-    *"Extract"*)
-        print_text_in_color "$ICyan" "Downloading the Extract script..."
-        run_script APP extract
     ;;&
     *"Netdata"*)
         print_text_in_color "$ICyan" "Downloading the Netdata script..."
@@ -95,10 +90,6 @@ case "$choice" in
         print_text_in_color "$ICyan" "Downloading the Midnight Commander script..."
         run_script APP midnight-commander
     ;;&
-    *"Face Recognition"*)
-        print_text_in_color "$ICyan" "Downloading the Face Recognition script..."
-        run_script APP face-recognition
-    ;;&
     *"FullTextSearch"*)
         print_text_in_color "$ICyan" "Downloading the FullTextSearch script..."
         run_script APP fulltextsearch
@@ -107,9 +98,9 @@ case "$choice" in
         print_text_in_color "$ICyan" "Downloading the Pico CMS script..."
         run_script APP pico_cms
     ;;&
-    *"PreviewGenerator"*)
-        print_text_in_color "$ICyan" "Downloading the PreviewGenerator script..."
-        run_script APP previewgenerator
+    *"Imaginary"*)
+        print_text_in_color "$ICyan" "Downloading the Imaginary script..."
+        run_script APP imaginary
     ;;&
     *"Notify Push"*)
         print_text_in_color "$ICyan" "Downloading the Notify Push script..."
@@ -137,6 +128,10 @@ to finish the setup once this script is done." "$SUBTITLE"
     *"Whiteboard"*)
         print_text_in_color "$ICyan" "Downloading the Whiteboard script..."
         run_script APP whiteboard
+    ;;&
+    *"Recognize"*)
+        print_text_in_color "$ICyan" "Downloading the Recognize script..."
+        run_script APP recognize
     ;;&
     *"SMB-mount"*)
         print_text_in_color "$ICyan" "Downloading the SMB-mount script..."

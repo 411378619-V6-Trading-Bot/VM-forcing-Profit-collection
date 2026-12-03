@@ -1,17 +1,17 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
-# Inspired by https://github.com/nextcloud/nextcloudpi/blob/master/etc/nextcloudpi-config.d/fail2ban.sh
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
+# Inspired by https://github.com/nextcloud/nextcloudpi/blob/main/etc/nextcloudpi-config.d/fail2ban.sh
 
 true
 SCRIPT_NAME="Fail2ban"
-SCRIPT_EXPLAINER="Fail2ban provides extra Brute Force protextion for Nextcloud.
+SCRIPT_EXPLAINER="Fail2ban provides extra Brute Force protection for Nextcloud.
 It scans the Nextcloud and SSH log files and bans IPs that show malicious \
 signs -- too many password failures, seeking for exploits, etc. 
 Generally Fail2Ban is then used to update firewall rules to \
 reject the IP addresses for a specified amount of time."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Get all needed variables from the library
 nc_update
@@ -34,7 +34,10 @@ else
     # Ask for removal or reinstallation
     reinstall_remove_menu "$SCRIPT_NAME"
     # Removal
-    if ! does_this_docker_exist vaultwarden && ! does_this_docker_exist bitwarden_rs
+    # Jellyfin brings its own fail2ban jail, which is why fail2ban must not get
+    # purged completely if Jellyfin is installed
+    if ! does_this_docker_exist vaultwarden && ! does_this_docker_exist bitwarden_rs \
+&& ! does_this_docker_exist 'jellyfin/jellyfin'
     then
         print_text_in_color "$ICyan" "Unbanning all currently blocked IPs..."
         fail2ban-client unban --all
@@ -112,8 +115,17 @@ do
     fi
 done
 
+# Install iptables
+install_if_not iptables
+
 # remove ncdata, else it will be used
-rm -f $NCDATA/nextcloud.log
+rm -f "$NCDATA"/nextcloud.log
+
+# Add auth.log just in case it's not created
+if ! [ -f /var/log/auth.log ]
+then
+    touch /var/log/auth.log
+fi
 
 # time to ban an IP that exceeded attempts
 BANTIME_=1209600
@@ -130,11 +142,13 @@ check_command update-rc.d fail2ban disable
 nextcloud_occ config:system:set logtimezone --value="$(cat /etc/timezone)"
 
 # Create nextcloud.conf file
-# Test: failregex = Login failed.*Remote IP.*<HOST>
+# Using https://docs.nextcloud.com/server/stable/admin_manual/installation/harden_server.html#setup-a-filter-and-a-jail-for-nextcloud
 cat << NCONF > /etc/fail2ban/filter.d/nextcloud.conf
 [Definition]
-failregex = Login failed.*Remote IP.*<HOST>
-ignoreregex =
+_groupsre = (?:(?:,?\s*"\w+":(?:"[^"]+"|\w+))*)
+failregex = ^\{%(_groupsre)s,?\s*"remoteAddr":"<HOST>"%(_groupsre)s,?\s*"message":"Login failed:
+            ^\{%(_groupsre)s,?\s*"remoteAddr":"<HOST>"%(_groupsre)s,?\s*"message":"Trusted domain error.
+datepattern = ,?\s*"time"\s*:\s*"%%Y-%%m-%%d[T ]%%H:%%M:%%S(%%z)?"
 NCONF
 
 # Create jail.local file
@@ -210,7 +224,7 @@ fi
 # Create Fail2ban report script
 cat << FAIL2BAN_REPORT > "$SCRIPTS/daily_fail2ban_report.sh"
 #!/bin/bash
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 # Look for ip addresses
 BANNED_IPS=\$(grep "Ban " /var/log/fail2ban.log | grep "\$(date +%Y-%m-%d)" \
@@ -223,7 +237,7 @@ then
 fi
 
 # Report if something was found
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 if ! send_mail "Your daily Fail2Ban report" "These IP's got banned today:
 \$BANNED_IPS"
 then

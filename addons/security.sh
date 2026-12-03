@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Extra Security"
@@ -13,7 +13,7 @@ As it's kind of intrusive, it could lead to things stop working. But on the othe
 Please run it own your own risk!"
 
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -72,6 +72,9 @@ a2enmod reqtimeout # http://httpd.apache.org/docs/2.4/mod/mod_reqtimeout.html
 
 # Download the spamhaus script
 download_script STATIC spamhaus-drop
+
+# Install iptables
+install_if_not iptables
 
 # Make the file executable
 chmod +x "$SCRIPTS"/spamhaus-drop.sh

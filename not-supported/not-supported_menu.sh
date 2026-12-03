@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Not-supported Menu"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -32,17 +32,18 @@ $CHECKLIST_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 "NTFS Mount" "(Mount NTFS drives)" OFF \
 "NTFS Veracrypt" "(Format, encrypt and mount Veracrypt NTFS drives)" OFF \
 "Backup Viewer" "(View your Backups)" OFF \
+"Restic Cloud Backup" "(Backup your server using Restic to multiple clouds)" OFF \
 "Daily Backup Wizard" "(Create a Daily Backup script)" OFF \
 "Firewall" "(Setting up a firewall)" OFF \
-"Harden SSH" "(Harden SSH configuration)" OFF \
+"Jellyfin" "(Multimedia server application)" OFF \
 "Monitor Link Shares" "(Monitors the creation of link shares)" OFF \
 "Off-Shore Backup Wizard" "(Create an Off-Shore Backup script)" OFF \
 "Pi-hole" "(Network wide ads- and tracker blocking)" OFF \
-"PiVPN" "(Install a Wireguard VPN server with PiVPN)" OFF \
 "PLEX Media Server" "(Multimedia server application)" OFF \
 "Remotedesktop" "(Install a remotedesktop based on xrdp)" OFF \
 "SMB-server" "(Create and manage a SMB-server on OS level)" OFF \
-"System Restore" "(Restore the system partition from a backup)" OFF 3>&1 1>&2 2>&3)
+"System Restore" "(Restore the system partition from a backup)" OFF \
+"WireGuard" "(Install a WireGuard VPN server)" OFF 3>&1 1>&2 2>&3)
 
 case "$choice" in
     *"BTRFS Format"*)
@@ -77,13 +78,17 @@ case "$choice" in
         print_text_in_color "$ICyan" "Downloading the Daily Backup Wizard script..."
         run_script NOT_SUPPORTED_FOLDER daily-backup-wizard
     ;;&
+    *"Restic Cloud Backup Wizard"*)
+        print_text_in_color "$ICyan" "Downloading the Cloud Backup Wizard script..."
+        run_script NOT_SUPPORTED_FOLDER restic-cloud-backup-wizard
+    ;;&
     *"Firewall"*)
         print_text_in_color "$ICyan" "Downloading the Firewall script..."
         run_script NOT_SUPPORTED_FOLDER firewall
     ;;&
-    *"Harden SSH"*)
-        print_text_in_color "$ICyan" "Downloading the Harden SSH script..."
-        run_script ADDONS harden-ssh
+    *"Jellyfin"*)
+        print_text_in_color "$ICyan" "Downloading the Jellyfin script..."
+        run_script NOT_SUPPORTED_FOLDER jellyfin
     ;;&
     *"Monitor Link Shares"*)
         print_text_in_color "$ICyan" "Monitor Link Shares..."
@@ -96,10 +101,6 @@ case "$choice" in
     *"Pi-hole"*)
         print_text_in_color "$ICyan" "Downloading the Pi-hole script..."
         run_script NOT_SUPPORTED_FOLDER pi-hole
-    ;;&
-    *"PiVPN"*)
-        print_text_in_color "$ICyan" "Downloading the PiVPN script..."
-        run_script NOT_SUPPORTED_FOLDER pivpn
     ;;&
     *"PLEX Media Server"*)
         print_text_in_color "$ICyan" "Downloading the PLEX Media Server script..."
@@ -116,6 +117,10 @@ case "$choice" in
     *"System Restore"*)
         print_text_in_color "$ICyan" "Downloading the System Restore script..."
         run_script NOT_SUPPORTED_FOLDER system-restore
+    ;;&
+    *"WireGuard"*)
+        print_text_in_color "$ICyan" "Downloading the WireGuard script..."
+        run_script NOT_SUPPORTED_FOLDER wireguard
     ;;&
     *)
     ;;

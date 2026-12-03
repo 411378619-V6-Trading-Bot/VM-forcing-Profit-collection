@@ -1,12 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Collabora (Docker)"
 SCRIPT_EXPLAINER="This script will install the Collabora Office Server bundled with Docker"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/main/lib.sh)
+# To work with https://github.com/nextcloud/richdocuments/pull/2235
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -34,12 +35,12 @@ else
     removal_popup "$SCRIPT_NAME"
 fi
 
-# Check if OnlyOffice is previously installed
+# Check if EuroOffice (or the legacy OnlyOffice) is previously installed
 # If yes, then stop and prune the docker container
-if does_this_docker_exist 'onlyoffice/documentserver'
+if does_this_docker_exist 'ghcr.io/euro-office/documentserver' || does_this_docker_exist 'onlyoffice/documentserver'
 then
-    # Removal
-    remove_onlyoffice_docker
+    # Removal (also cleans up a legacy OnlyOffice install)
+    remove_eurooffice_docker
 fi
 
 # Remove all office apps
@@ -54,12 +55,9 @@ They can however be hosted on the same server, but would require separate DNS en
 # Nextcloud Main Domain
 NCDOMAIN=$(nextcloud_occ_no_check config:system:get overwrite.cli.url | sed 's|https://||;s|/||')
 
-# Nextcloud Main Domain dot-escaped
-NCDOMAIN_ESCAPED=${NCDOMAIN//[.]/\\\\.}
-
 # Curl the library another time to get the correct https_conf
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/main/lib.sh)
 
 # Get all needed variables from the library
 nc_update
@@ -70,21 +68,10 @@ edited the DNS settings for $SUBDOMAIN, and opened port 80 and 443 \
 directly to this servers IP. A full exstensive guide can be found here:
 https://www.techandme.se/open-port-80-443
 
-This can be done automatically if you have UPNP enabled in your firewall/router. \
-You will be offered to use UPNP in the next step.
-
 PLEASE NOTE:
 Using other ports than the default 80 and 443 is not supported, \
 though it may be possible with some custom modification:
 https://help.nextcloud.com/t/domain-refused-to-connect-collabora/91303/17"
-
-if yesno_box_no "Do you want to use UPNP to open port 80 and 443?"
-then
-    unset FAIL
-    open_port 80 TCP
-    open_port 443 TCP
-    cleanup_open_port
-fi
 
 # Get the latest packages
 apt-get update -q4 & spinner_loading
@@ -125,7 +112,7 @@ install_docker
 
 # Install Collabora docker
 docker pull collabora/code:latest
-docker run -t -d -p 127.0.0.1:9980:9980 -e "domain=$NCDOMAIN_ESCAPED" --restart always --name code --cap-add MKNOD collabora/code
+docker run -t -d -p 127.0.0.1:9980:9980 -e "aliasgroup1=https://$NCDOMAIN:443" --restart always --name code --cap-add MKNOD collabora/code
 
 # Install Apache2
 install_if_not apache2
@@ -137,8 +124,8 @@ a2enmod proxy_http
 a2enmod ssl
 a2enmod headers
 
-# Only add TLS 1.3 on Ubuntu later than 20.04
-if version 20.04 "$DISTRO" 20.04.10
+# Only add TLS 1.3 on supported Ubuntu releases
+if version "$SUPPORTED_VERSION_MIN" "$DISTRO" "$SUPPORTED_VERSION_MAX"
 then
     TLS13="+TLSv1.3"
 fi
@@ -198,10 +185,10 @@ then
   # keep the host
   ProxyPreserveHost On
 
-  # static html, js, images, etc. served from loolwsd
-  # loleaflet is the client part of LibreOffice Online
-  ProxyPass           /loleaflet https://127.0.0.1:9980/loleaflet retry=0
-  ProxyPassReverse    /loleaflet https://127.0.0.1:9980/loleaflet
+  # static html, js, images, etc. served from coolwsd
+  # browser is the client part of LibreOffice Online
+  ProxyPass           /browser https://127.0.0.1:9980/browser retry=0
+  ProxyPassReverse    /browser https://127.0.0.1:9980/browser
 
   # WOPI discovery URL
   ProxyPass           /hosting/discovery https://127.0.0.1:9980/hosting/discovery retry=0
@@ -211,15 +198,18 @@ then
   ProxyPass           /hosting/capabilities https://127.0.0.1:9980/hosting/capabilities retry=0
   ProxyPassReverse    /hosting/capabilities https://127.0.0.1:9980/hosting/capabilities
 
-  # Main websocket
-  ProxyPassMatch "/lool/(.*)/ws$" wss://127.0.0.1:9980/lool/\$1/ws nocanon
+  # Main websocket (legacy URL, with the document path encoded into it)
+  ProxyPassMatch      "/cool/(.*)/ws$"      wss://127.0.0.1:9980/cool/\$1/ws nocanon
+
+  # Main websocket (compact URL, used since 26.04, with the document passed via the WOPISrc query parameter)
+  ProxyPass           /cool/ws wss://127.0.0.1:9980/cool/ws nocanon
 
   # Admin Console websocket
-  ProxyPass   /lool/adminws wss://127.0.0.1:9980/lool/adminws
+  ProxyPass   /cool/adminws wss://127.0.0.1:9980/cool/adminws
 
   # Download as, Fullscreen presentation and Image upload operations
-  ProxyPass           /lool https://127.0.0.1:9980/lool
-  ProxyPassReverse    /lool https://127.0.0.1:9980/lool
+  ProxyPass           /cool https://127.0.0.1:9980/cool
+  ProxyPassReverse    /cool https://127.0.0.1:9980/cool
 </VirtualHost>
 HTTPS_CREATE
 
@@ -243,7 +233,7 @@ then
     # Generate DHparams cipher
     if [ ! -f "$DHPARAMS_SUB" ]
     then
-        openssl dhparam -dsaparam -out "$DHPARAMS_SUB" 4096
+        openssl dhparam -out "$DHPARAMS_SUB" 2048
     fi
     print_text_in_color "$IGreen" "Certs are generated!"
     a2ensite "$SUBDOMAIN.conf"
@@ -262,8 +252,6 @@ then
     chown -R www-data:www-data "$NC_APPS_PATH"
     # Appending the new domain to trusted domains
     add_to_trusted_domains "$SUBDOMAIN"
-    # Allow remote servers with local addresses e.g. in federated shares, webcal services and more
-    nextcloud_occ config:system:set allow_local_remote_servers --value="true"
     # Add prune command
     add_dockerprune
     print_text_in_color "$ICyan" "Restarting Docker..."

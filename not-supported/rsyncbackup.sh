@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="Rsync Backup"
 SCRIPT_EXPLAINER="This script creates the off-shore backup of your server."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -19,7 +19,6 @@ debug_mode
 root_check
 
 # Variables
-LVM_MOUNT="/system"
 START_TIME=$(date +%s)
 CURRENT_DATE=$(date --date @"$START_TIME" +"%Y%m%d_%H%M%S")
 CURRENT_DATE_READABLE=$(date --date @"$START_TIME" +"%d.%m.%Y - %H:%M:%S")
@@ -48,13 +47,19 @@ show_drive_usage() {
 send_error_mail() {
     if [ -d "$BACKUP_TARGET_DIRECTORY" ]
     then
-        inform_user "$ICyan" "Unmounting the off-shore backup drive..."
-        umount "$BACKUP_MOUNTPOINT"
+        if [ -z "$DO_NOT_UMOUNT_BACKUP_DRIVES" ]
+        then
+            inform_user "$ICyan" "Unmounting the offshore backup drive..."
+            umount "$BACKUP_MOUNTPOINT"
+        fi
     fi
     if [ -d "$BACKUP_SOURCE_DIRECTORY" ]
     then
-        inform_user "$ICyan" "Unmounting the daily backup drive..."
-        umount "$BACKUP_SOURCE_MOUNTPOINT"
+        if [ -z "$DO_NOT_UMOUNT_BACKUP_DRIVES" ]
+        then
+            inform_user "$ICyan" "Unmounting the daily backup drive..."
+            umount "$BACKUP_SOURCE_MOUNTPOINT"
+        fi
     fi
     get_expiration_time
     inform_user "$IRed" "Off-shore backup sent error on $END_DATE_READABLE ($DURATION_READABLE)"
@@ -94,6 +99,14 @@ get_expiration_time() {
 exec > >(tee -i "$LOG_FILE")
 exec 2>&1
 
+# Send mail that backup was started
+if ! send_mail "Off-shore backup started!" "You will be notified again when the backup is finished!
+Please don't restart or shutdown your server until then!"
+then
+    notify_admin_gui "Off-shore backup started!" "You will be notified again when the backup is finished!
+Please don't restart or shutdown your server until then!"
+fi
+
 # Start backup
 inform_user "$IGreen" "Off-shore backup started! $CURRENT_DATE_READABLE"
 
@@ -113,6 +126,7 @@ fi
 # Check if pending snapshot is existing and cancel the backup in this case.
 if does_snapshot_exist "NcVM-snapshot-pending"
 then
+    DO_NOT_UMOUNT_BACKUP_DRIVES=1
     msg_box "The snapshot pending does exist. Can currently not proceed.
 Please try again later.\n
 If you are sure that no update or backup is currently running, you can fix this by rebooting your server."
@@ -155,6 +169,16 @@ then
     fi
 fi
 
+# Check daily backup
+rm -f /run/DAILY_BACKUP_CHECK_SUCCESSFUL
+export SKIP_DAILY_BACKUP_CREATION=1
+bash "$SCRIPTS/daily-borg-backup.sh"
+if ! [ -f "/run/DAILY_BACKUP_CHECK_SUCCESSFUL" ]
+then
+    send_error_mail "Daily backup check failed!" \
+    "Backup check was unsuccessful! $(date +%T)"
+fi
+
 # Test if btrfs volume
 if grep " $BACKUP_MOUNTPOINT " /etc/mtab | grep -q btrfs
 then
@@ -168,17 +192,10 @@ then
     done
 fi
 
-# Send mail that backup was started
-if ! send_mail "Off-shore backup started!" "You will be notified again when the backup is finished!
-Please don't restart or shutdown your server until then!"
-then
-    notify_admin_gui "Off-shore backup started!" "You will be notified again when the backup is finished!
-Please don't restart or shutdown your server until then!"
-fi
-
 # Check if pending snapshot is existing and cancel the backup in this case.
 if does_snapshot_exist "NcVM-snapshot-pending"
 then
+    DO_NOT_UMOUNT_BACKUP_DRIVES=1
     msg_box "The snapshot pending does exist. Can currently not proceed.
 Please try again later.\n
 If you are sure that no update or backup is currently running, you can fix this by rebooting your server."

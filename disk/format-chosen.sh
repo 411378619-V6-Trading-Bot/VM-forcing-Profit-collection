@@ -1,16 +1,16 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Format Chosen Disk"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check if root
 root_check
 
-# Needs to be Ubuntu 18.04 and Multiverse
+# Needs a supported Ubuntu release (see lib.sh) and Multiverse
 check_distro_version
 check_multiverse
 
@@ -43,9 +43,13 @@ elif [ "$SYSVENDOR" == "Xen" ];
 then
     SYSNAME="Xen/XCP-NG"
     DEVTYPE=xvdb
-elif [[ "$SYSVENDOR" == "QEMU" || "$SYSVENDOR" == "Red Hat" ]];
+elif [[ "$SYSVENDOR" == "QEMU" ]];
 then
-    SYSNAME="KVM/QEMU"
+    SYSNAME="Proxmox/QEMU"
+    DEVTYPE=sdb
+elif [ "$SYSVENDOR" == "Red Hat" ];
+then
+    SYSNAME="Red Hat"
     DEVTYPE=vdb
 elif [ "$SYSVENDOR" == "DigitalOcean" ];
 then
@@ -70,6 +74,10 @@ elif partprobe /dev/sdb &>/dev/null;
 then
     SYSNAME="machines"
     DEVTYPE=sdb
+elif partprobe /dev/nvme0n1  &>/dev/null;
+then
+    SYSNAME="NVMe"
+    DEVTYPE=nvme0n1
 else
     msg_box "It seems like you didn't add a second disk. 
 To be able to put the DATA on a second drive formatted as ZFS you need to add a second disk to this server.
@@ -95,7 +103,7 @@ while
         done
     [[ -z "${devtype_present+x}" ]]
 do
-    printf "${BRed}$DEVTYPE is not a valid disk. Please try again.${Color_Off}\n"
+    print_text_in_color "$BRed" "$DEVTYPE is not a valid disk. Please try again."
     :
 done
 
@@ -168,13 +176,18 @@ then
     check_command zpool create -f -o ashift=12 "$POOLNAME" "$DISKTYPE"
     check_command zpool set failmode=continue "$POOLNAME"
     check_command zfs set mountpoint="$MOUNT_" "$POOLNAME"
-    check_command zfs set compression=lz4 "$POOLNAME"
+    check_command zfs set compression=zstd "$POOLNAME"
     check_command zfs set sync=standard "$POOLNAME"
     check_command zfs set xattr=sa "$POOLNAME"
     check_command zfs set primarycache=all "$POOLNAME"
     check_command zfs set atime=off "$POOLNAME"
     check_command zfs set recordsize=128k "$POOLNAME"
     check_command zfs set logbias=latency "$POOLNAME"
+    if [ -d /sys/firmware/efi ]
+    then
+        # dnodesize can't boot on BIOS, only UEFI mode
+        check_command zfs set dnodesize=auto "$POOLNAME"
+    fi
 
 else
     msg_box "It seems like /dev/$DEVTYPE does not exist.
@@ -184,13 +197,14 @@ Please shutdown the server and mount a second drive, then start this script agai
 
 If you want help you can buy support in our shop:
 https://shop.hanssonit.se/product/premium-support-per-30-minutes/"
+    countdown "Please press 'CTRL+C' to abort this script and shutdown the server with 'sudo poweroff'" "120"
     exit 1
 fi
 }
 format
 
 # Do a backup of the ZFS mount
-if is_this_installed libzfs2linux
+if is_this_installed zfsutils-linux
 then
     if grep -r $POOLNAME /etc/mtab
     then

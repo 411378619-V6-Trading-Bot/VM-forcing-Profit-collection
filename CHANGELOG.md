@@ -1,19 +1,198 @@
 ### Download can be found here: https://www.hanssonit.se/nextcloud-vm/ 
 
-Check the latest commits here: https://github.com/nextcloud/vm/commits/master
+**Please note that BOTH disks need to be imported for the VM to function properly.**
 
-Documentation can be found here: https://docs.hanssonit.se/s/W6fMouPiqQz3_Mog/virtual-machines-vm/d/W7Du9uPiqQz3_Mr1/nextcloud-vm-machine-configuration
-
-### Good to know
-- If you plan to install apps that use docker containers such as Collabora or Full Text Search, you need to raise the amount of RAM to at least 4 GB. If you don't, the startup script will fail to set enough max_children to the PHP-FPM configuration as we calculate on available RAM, and not the total.
-
-    Collabora requires 2 GB additional RAM
-    Full Text Search requires 2 GB additional RAM
-
-If you run Hyper-V or want 500 GB, 1 TB or 2 TB VM you can download it from [T&M Hansson IT's shop](https://shop.hanssonit.se/product-category/virtual-machine/nextcloud/). 
-**Please note that BOTH disks need to be imported when using the Hyper-V image. The disk ending with _OS for OS, and the disk ending with _DATA for DATA.**
+- Check the latest commits here: https://github.com/nextcloud/vm/commits/main
+- Documentation can be found here: https://docs.hanssonit.se/s/W6fMouPiqQz3_Mog/virtual-machines-vm/d/W7Du9uPiqQz3_Mr1/nextcloud-vm-machine-configuration
 
 PR's are more than welcome. Happy Nextclouding!
+
+### Different versions
+If you run Hyper-V or want 500 GB, 1 TB or 2 TB VM you can download it from [T&M Hansson IT's shop](https://shop.hanssonit.se/product-category/virtual-machine/nextcloud/). 
+
+## All future releases
+
+### Full changelog:
+- [VM](https://github.com/nextcloud/vm/releases/)
+- [Nextcloud](https://nextcloud.com/changelog/)
+
+
+## 26.0.0
+
+### Full changelog:
+- [VM](https://github.com/nextcloud/vm/releases/tag/26.0.0)
+- [Nextcloud](https://nextcloud.com/changelog/#latest26)
+
+## 25.0.2
+
+### Small changelog:
+- Drop all tables from FTS when reinstalling to avoid leftovers
+- Make Talk security optional. Should work out of the box on all scenarios now. 
+- Previewgenerator and Webmin are no longer default apps during installation
+- Support really old versions when migrating/upgrading Nextcloud
+- Improve some scripts and other stuff in the `not-supported` folder
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- [https://github.com/nextcloud/vm/compare/24.0.5..25.0.2](https://github.com/nextcloud/vm/compare/24.0.5..25.0.2)
+- [https://nextcloud.com/changelog/#latest25](https://nextcloud.com/changelog/#latest25)
+
+## 24.0.5
+
+### Small changelog:
+- Update Fail2ban with a better regex
+- Fix FTS, and make sure it's gone when removed (even DB)
+- Make Talk installable again by fixing source-repos and some tweaks to the script
+- Fix dependencies for Bitwarden
+- Improve the port checking function (for checking open ports)
+- Allow `NCDATA` to be other than default when checking for Nextcloud version (`lowest_compatible_version()`)
+- Upgrade Realtek firmware drivers for the Home/SME Nextcloud server
+- Add Googles DNS as an option (user request)
+- Always recover old Nextcloud apps, even if app store is broken
+- Remove some legacy code
+- Improve backup scripts and other stuff in the `not-supported` folder
+- Ubuntu 22.04 reached its first maintenance release, consider it 100% stable.
+- And more...
+
+### Full changelog:
+- [https://github.com/nextcloud/vm/compare/24.0.1..24.0.5](https://github.com/nextcloud/vm/compare/24.0.1..24.0.5)
+- [https://nextcloud.com/changelog/#latest24](https://nextcloud.com/changelog/#latest24)
+
+
+## 24.0.1
+
+This release is quite huge, including Ubuntu 22.04 (minimal), PHP-FPM 8.1, and PosgreSQL 14.
+
+### Small changelog:
+- Prefer use of local lib file
+- Add `addons/fix_invalid_modification_time.sh`
+- Use minimal OS, instead of full blown. Install only needed dependecies.
+- Deprecate Ubuntu 18.04
+- Upgrade to Ubuntu 22.04
+- Upgrade to PHP 8.1
+- Upgrade to PostgreSQL 14
+- Upgrade Documentserver scripts to work with the new Docker images
+- Deprectae `apt-key` and introduce a new and better way for adding keys
+- Make the menu update option default. It first upgrades minor, then asks for major if applicable
+- Only clean disk if it's 70% full and/or less than 100 GB left
+- Remove legacy code
+- Make it possible to add your own DNS servers during installation (not setup)
+- Do not ask for password change if it differs from default, since that means you probably already set your own password
+- Make it possible to add your own GUI user during installation
+- Change DH-param instead of DSA-param
+- Make Talk a bit safer
+- Minor bugfixes and improvements
+- Updated geoblock database
+- Fixed a few backup related details
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/23.0.2..24.0.1
+- https://nextcloud.com/changelog/#latest24
+
+## 24.0.0.1
+
+### This is a pre-release. Available as a VM, but only the free 40 GB version.
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/24.0.0..24.0.0.1
+- https://nextcloud.com/changelog/#latest24
+
+
+## 24.0.0
+
+### This is a pre-release. Only available in master.
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/23.0.2..24.0.0
+- https://nextcloud.com/changelog/#latest24
+
+## 23.0.2
+
+### Small changelog:
+- Change to another Full Text Search implementation
+- Improve deSEC functions
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/23.0.1..23.0.2
+- https://nextcloud.com/changelog/#latest23
+
+## 23.0.1
+
+### Small changelog:
+- Fixed all the bugs with the old release (23.0.0)
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/23.0.0..23.0.1
+- https://nextcloud.com/changelog/#latest23
+
+## 23.0.0
+
+### Small changelog:
+- Change from lool to cool for Collabora
+- Make it possible to ugrade NIC-firmware from all old releases ([Home/SME server](https://shop.hanssonit.se/product-category/nextcloud/home-sme-server/))
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/22.2.2..23.0.0
+- https://nextcloud.com/changelog/#latest23
+
+## 22.2.2
+
+### Small changelog:
+- Change to AllowOverride None for Apache and include .htaccess instead (speeds up I/O)
+- Change IPv4 check (WANIP4)
+- Set productname
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/22.2.0..22.2.2
+- https://nextcloud.com/changelog/#latest22
+
+## 22.2.0
+
+### Small changelog:
+- Upgrade Home/SME server NIC firmware
+- Add NVMe to format disk
+- Change keyserver
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/22.1.1..22.2.0
+- https://nextcloud.com/changelog/#latest22
+
+
+## 22.1.1
+
+### Small changelog:
+- Remove Group Folders in the standard installation
+- Improved deSEC and added support for existing accounts
+- Improved SPAMHAUS rules and script
+- Show the hostname when notifying - better if you run multiple servers
+- Only update update script if it's older than 120 days
+- Changed to EDCSA for certbot (TLS)
+- Add script for removal or deSEC + subdomain
+- Make deSEC a menu instead
+- Crucial fixes for the new PN51 network drivers
+- Update script - only update the updatenotification script if a new Nextcloud update is available
+- Updated and renamed Bitwarden RS to Vaultwarden
+- Updated geoblock database - August 2021
+- Update script - don't execute the update before all cronjobs are finished
+- Always create a backup before updating
+- Minor bugfixes and improvements
+- And more...
+
+### Full changelog:
+- https://github.com/nextcloud/vm/compare/22.0.0..22.1.1
+- https://nextcloud.com/changelog/#latest22
 
 ## 22.0.0
 
@@ -53,7 +232,7 @@ PR's are more than welcome. Happy Nextclouding!
 
 ### Full changelog:
 - https://github.com/nextcloud/vm/compare/21.0.2..22.0.0
-- https://nextcloud.com/changelog/#latest21
+- https://nextcloud.com/changelog/#latest22
 
 ## 21.0.2
 
@@ -69,7 +248,7 @@ PR's are more than welcome. Happy Nextclouding!
 - Add the Azure kernel for Hyper-V VMs
 - Shorten the time files are stored in trashbin (can still be configured)
 - Escape all Apache Log dirs correctly
-- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported)
+- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported)
 - Minor bugfixes and improvements
 - And more...
 
@@ -93,7 +272,7 @@ PR's are more than welcome. Happy Nextclouding!
 - ClamAV - improve weekly full-scan tremendously
 - Update geoblock database - april
 - Speed up the network check if the network already works
-- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported)
+- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported)
 - Minor bugfixes and improvements
 
 ### Full changelog:
@@ -120,7 +299,7 @@ PR's are more than welcome. Happy Nextclouding!
 - Don't break update when enabling app
 - Fix not enabled PECL extensions
 - Prevent apps from breaking the update due to incompatibility
-- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported)
+- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported)
 - Minor bugfixes and improvements
 
 ### Full changelog:
@@ -133,7 +312,7 @@ PR's are more than welcome. Happy Nextclouding!
 - Ask to get the latest `update.sh` script when running updates from `menu.sh`
 - Allow to reinstall Bitwarden RS also if local files are present
 - Updated geoblock database files
-- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported)
+- Made some enhancements to scripts in the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported)
 - Minor bugfixes and improvements
 
 ### Full changelog:
@@ -205,7 +384,7 @@ PR's are more than welcome. Happy Nextclouding!
 - Allow to reinstall automatic updates
 - Improved partition check during the install-script
 - Fixed some typo's
-- Added more options to the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported) and made some enhancements
+- Added more options to the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported) and made some enhancements
 - Minor bugfixes and improvements
 
 
@@ -243,7 +422,7 @@ PR's are more than welcome. Happy Nextclouding!
 - Fixed problems with static-ip
 - Added Docker migrate script
 - Fixed and issue with ClamAV
-- Added more options to the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported) and made some enhancements
+- Added more options to the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported) and made some enhancements
 - Minor bugfixes and improvements
 
 ### Full changelog:
@@ -266,7 +445,7 @@ PR's are more than welcome. Happy Nextclouding!
 - SMBmount: Introduce the option to customize the mount before adding as external storage to Nextcloud
 - SMBmount: Add the option to utilize inotify to actively watch over externally changed files and folders
 - Repository: cleanup by removing duplicate scripts and not-needed functions
-- Repository: added the [not-supported folder](https://github.com/nextcloud/vm/tree/master/not-supported) with additional options like creating a SMB-server
+- Repository: added the [not-supported folder](https://github.com/nextcloud/vm/tree/main/not-supported) with additional options like creating a SMB-server
 
 - Minor bugfixes and improvements
 

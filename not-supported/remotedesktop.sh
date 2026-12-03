@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -8,7 +8,7 @@ SCRIPT_NAME="Remotedesktop"
 SCRIPT_EXPLAINER="This script simplifies the installation of XRDP which allows you to connect via RDP from other devices \
 and offers some additional applications that you can choose to install."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -19,19 +19,19 @@ debug_mode
 # Check if root
 root_check
 
+# Don't run this script as root user, because we will need the account
+if [ -z "$UNIXUSER" ]
+then
+    msg_box "Please don't run this script as pure root user!"
+    exit 1
+fi
+
 # Check if xrdp is installed
 if ! is_this_installed xrdp
 then
     # Ask for installing
     install_popup "$SCRIPT_NAME"
     XRDP_INSTALL=1
-    
-    # Don't run this script as root user, because we will need the account
-    if [ -z "$UNIXUSER" ]
-    then
-        msg_box "Please don't run this script as pure root user!"
-        exit 1
-    fi
 
     # Check if gnome-session is installed
     if ! is_this_installed gnome-session 
@@ -46,10 +46,7 @@ If you have already installed a desktop environment, you will not need to instal
             apt-get update -q4 & spinner_loading
             apt-get install gnome-session --no-install-recommends -y
             sudo -u "$UNIXUSER" dbus-launch gsettings set org.gnome.desktop.wm.preferences button-layout ":minimize,maximize,close"
-            install_if_not gnome-shell-extension-dash-to-panel
-            check_command sudo -u "$UNIXUSER" dbus-launch gnome-extensions enable dash-to-panel@jderose9.github.com
-            install_if_not gnome-shell-extension-arc-menu
-            sudo -u "$UNIXUSER" dbus-launch gnome-extensions enable arc-menu@linxgem33.com
+            sudo -u "$UNIXUSER" dbus-launch gsettings set org.gnome.desktop.interface enable-animations false
         fi
     fi
     
@@ -346,12 +343,27 @@ This can set your server under risk, though!" "$SUBTITLE"
             if yesno_box_yes "Do you want to install OnlyOffice Desktop Editors nonetheless?" "$SUBTITLE"
             then
                 print_text_in_color "$ICyan" "Installing $SUBTITLE"
-                apt-key adv --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys CB2DE8E5
-                echo "deb https://download.onlyoffice.com/repo/debian squeeze main" \
-> /etc/apt/sources.list.d/onlyoffice-desktopeditors.list
-                apt-get update -q4 & spinner_loading
-                install_if_not onlyoffice-desktopeditors
-                print_text_in_color "$ICyan" "$SUBTITLE was successfully installed"
+                # From https://helpcenter.onlyoffice.com/installation/desktop-install-ubuntu.aspx
+                # Fetch the key over HTTPS and pin its full fingerprint instead of trusting a short key ID
+                ONLYOFFICE_KEY_FPR="E09CA29F6E178040EF22B4098320CA65CB2DE8E5"
+                ONLYOFFICE_KEY_TMP="$(mktemp -d)"
+                if curl -fsSL https://download.onlyoffice.com/GPG-KEY-ONLYOFFICE -o "$ONLYOFFICE_KEY_TMP/onlyoffice.asc" \
+&& [ "$(gpg --show-keys --with-colons "$ONLYOFFICE_KEY_TMP/onlyoffice.asc" 2>/dev/null \
+| awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}')" = "$ONLYOFFICE_KEY_FPR" ] \
+&& gpg --dearmor --yes -o "$ONLYOFFICE_KEY_TMP/onlyoffice.gpg" "$ONLYOFFICE_KEY_TMP/onlyoffice.asc"
+                then
+                    install -m 644 -o root -g root "$ONLYOFFICE_KEY_TMP/onlyoffice.gpg" /usr/share/keyrings/onlyoffice.gpg
+                    rm -rf "$ONLYOFFICE_KEY_TMP"
+                    echo "deb [signed-by=/usr/share/keyrings/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main" > "/etc/apt/sources.list.d/onlyoffice-desktopeditors.list"
+                    apt-get update -q4 & spinner_loading
+                    install_if_not onlyoffice-desktopeditors
+                    print_text_in_color "$ICyan" "$SUBTITLE was successfully installed"
+                else
+                    rm -rf "$ONLYOFFICE_KEY_TMP"
+                    msg_box "Could not download or verify the OnlyOffice signing key (expected fingerprint $ONLYOFFICE_KEY_FPR).
+$SUBTITLE will not be installed." "$SUBTITLE"
+                fi
+                unset ONLYOFFICE_KEY_FPR ONLYOFFICE_KEY_TMP
             fi
         fi
         unset SUBTITLE

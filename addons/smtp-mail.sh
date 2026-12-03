@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -8,7 +8,7 @@ SCRIPT_NAME="SMTP Relay with msmtp"
 SCRIPT_EXPLAINER="This script will setup an SMTP Relay (Mail Server) in your Nextcloud Server \
 that will be used to send emails about failed cronjob's and such."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -139,7 +139,15 @@ fi
 # Enter your SMTP username
 if [ -n "$NEEDS_CREDENTIALS" ] || yesno_box_yes "Does $MAIL_SERVER require any credentials, like username and password?"
 then
-    MAIL_USERNAME=$(input_box_flow "Please enter the SMTP username to your email provider.\nE.g. you@mail.com, or just the actual 'username'.")
+    if [ "$choice" = "mail.de" ]
+    then
+        # For mail.de, ask for email address first
+        MAIL_FROM=$(input_box_flow "Please enter your email address for mail.de.\nE.g. you@mail.de")
+        # Then ask for username (which may differ from email)
+        MAIL_USERNAME=$(input_box_flow "Please enter your username for mail.de.\nThis is the username you use to log in (may differ from your email address).")
+    else
+        MAIL_USERNAME=$(input_box_flow "Please enter the SMTP username to your email provider.\nE.g. you@mail.com, or just the actual 'username'.")
+    fi
 
     # Enter your mail user password
     MAIL_PASSWORD=$(input_box_flow "Please enter the SMTP password to your email provider.")
@@ -148,6 +156,17 @@ fi
 # Enter the recipient
 RECIPIENT=$(input_box_flow "Please enter the recipient email address that shall receive all mails.\nE.g. recipient@mail.com")
 
+# Check if the server use self-signed certificates
+if yesno_box_no "Does the SMTP-server use self-signed certificates?"
+then
+    SELF_SIGNED_CERT=yes
+    nextcloud_occ config:system:set mail_smtpstreamoptions ssl allow_self_signed --value=true --type=boolean
+    nextcloud_occ config:system:set mail_smtpstreamoptions ssl verify_peer --value=false --type=boolean
+    nextcloud_occ config:system:set mail_smtpstreamoptions ssl verify_peer_name --value=false --type=boolean
+else
+    SELF_SIGNED_CERT=no
+fi
+
 # Present what we gathered, if everything okay, write to files
 msg_box "These are the settings that will be used. Please check that everything seems correct.
 
@@ -155,12 +174,15 @@ SMTP Relay URL=$MAIL_SERVER
 Encryption=$PROTOCOL
 SMTP Port=$SMTP_PORT
 SMTP Username=$MAIL_USERNAME
+$(if [ -n "$MAIL_FROM" ]; then echo "From Email Address=$MAIL_FROM"; fi)
 SMTP Password=$MAIL_PASSWORD
-Recipient=$RECIPIENT"
+Recipient=$RECIPIENT
+Self-signed TLS/SSL certificate=$SELF_SIGNED_CERT"
 
 # Ask if everything is okay
 if ! yesno_box_yes "Does everything look correct?"
 then
+    msg_box "OK, please start over by running this script again."
     exit
 fi
 
@@ -252,7 +274,7 @@ logfile         /var/log/msmtp
 account         $MAIL_USERNAME
 host            $MAIL_SERVER
 port            $SMTP_PORT
-from            $MAIL_USERNAME
+from            ${MAIL_FROM:-$MAIL_USERNAME}
 user            $MAIL_USERNAME
 password        $MAIL_PASSWORD
 
@@ -270,7 +292,8 @@ chmod 600 /etc/msmtprc
 # Create logs
 rm -f /var/log/msmtp
 touch /var/log/msmtp
-chmod 666 /var/log/msmtp
+chown root:adm /var/log/msmtp
+chmod 640 /var/log/msmtp
 
 # Create aliases
 cat << ALIASES_CONF > /etc/aliases
@@ -363,13 +386,17 @@ if [ -n "$SMTP2GO" ]
 then
     nextcloud_occ config:system:set mail_from_address --value="no-reply"
 else
-    nextcloud_occ config:system:set mail_from_address --value="${MAIL_USERNAME%%@*}"
+    # Use MAIL_FROM if set (for mail.de with separate username), otherwise use MAIL_USERNAME
+    MAIL_ADDRESS="${MAIL_FROM:-$MAIL_USERNAME}"
+    nextcloud_occ config:system:set mail_from_address --value="${MAIL_ADDRESS%%@*}"
 fi
 if [ -n "$SMTP2GO" ]
 then
     nextcloud_occ config:system:set mail_domain --value="nextcloudvm.com"
 else
-    nextcloud_occ config:system:set mail_domain --value="${MAIL_USERNAME##*@}"
+    # Use MAIL_FROM if set (for mail.de with separate username), otherwise use MAIL_USERNAME
+    MAIL_ADDRESS="${MAIL_FROM:-$MAIL_USERNAME}"
+    nextcloud_occ config:system:set mail_domain --value="${MAIL_ADDRESS##*@}"
 fi
 nextcloud_occ config:system:set mail_smtphost --value="$MAIL_SERVER"
 nextcloud_occ config:system:set mail_smtpport --value="$SMTP_PORT"

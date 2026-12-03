@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Locales"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -15,6 +15,9 @@ debug_mode
 
 # Must be root
 root_check
+
+# Install locales (doesn't exist on "minimal")
+install_if_not locales
 
 # Set locales
 print_text_in_color "$ICyan" "Setting locales..."
@@ -27,9 +30,14 @@ then
 elif [ "$KEYBOARD_LAYOUT" = "de" ]
 then
     sudo locale-gen "de_DE.UTF-8" && sudo dpkg-reconfigure --frontend=noninteractive locales
-elif [ "$KEYBOARD_LAYOUT" = "us" ]
-then
-    sudo locale-gen "en_US.UTF-8" && sudo dpkg-reconfigure --frontend=noninteractive locales
+    # Set a better mirror (only for German servers)
+    if grep -r archive.ubuntu.com /etc/apt/sources.list
+    then
+        sed -i "s|http://archive.ubuntu.com|https://ftp.uni-stuttgart.de|g" /etc/apt/sources.list
+    elif grep -r de.archive.ubuntu.com /etc/apt/sources.list
+    then
+        sed -i "s|http://de.archive.ubuntu.com|https://ftp.uni-stuttgart.de|g" /etc/apt/sources.list
+    fi
 elif [ "$KEYBOARD_LAYOUT" = "fr" ]
 then
     sudo locale-gen "fr_FR.UTF-8" && sudo dpkg-reconfigure --frontend=noninteractive locales

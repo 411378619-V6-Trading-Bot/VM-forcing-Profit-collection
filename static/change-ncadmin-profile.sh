@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Change ncadmin Profile"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -13,7 +13,7 @@ source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercont
 DEBUG=0
 debug_mode
 
-rm "/home/$UNIXUSER/.profile"
+rm -f "/home/$UNIXUSER/.profile"
 
 cat <<-UNIXUSER-PROFILE > "$UNIXUSER_PROFILE"
 # ~/.profile: executed by the command interpreter for login shells.
@@ -39,11 +39,13 @@ then
     PATH="/home/$UNIXUSER/bin:$PATH"
 fi
 bash /var/scripts/instruction.sh
+# clear .bash_history by default as a security precaution
 bash /var/scripts/history.sh
 sudo -i
 
 UNIXUSER-PROFILE
 
+chown -R "$UNIXUSER:$UNIXUSER" /home/"$UNIXUSER"
 chown "$UNIXUSER:$UNIXUSER" "$UNIXUSER_PROFILE"
 chown "$UNIXUSER:$UNIXUSER" "$SCRIPTS/history.sh"
 chown "$UNIXUSER:$UNIXUSER" "$SCRIPTS/instruction.sh"

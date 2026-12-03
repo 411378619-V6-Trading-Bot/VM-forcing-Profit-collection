@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Nextcloud Configuration Menu"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Get all needed variables from the library
 nc_update
@@ -31,6 +31,7 @@ fi
 choice=$(whiptail --title "$TITLE" --checklist \
 "Which settings do you want to configure?
 $CHECKLIST_GUIDE\n\n$RUN_LATER_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
+"AppAPI" "(Configure External Apps framework - AppAPI daemon)" "$STARTUP_SWITCH" \
 "CookieLifetime" "(Configure forced logout timeout for users using the web GUI)" OFF \
 "Share-folder" "(Shares from other users will appear in a folder named 'Shared')" OFF \
 "Disable workspaces" "(Disable top notes in GUI)" OFF \
@@ -40,6 +41,10 @@ $CHECKLIST_GUIDE\n\n$RUN_LATER_GUIDE" "$WT_HEIGHT" "$WT_WIDTH" 4 \
 "Enable logrotate" "(Use logrotate to keep more Nextcloud logs)" OFF 3>&1 1>&2 2>&3)
 
 case "$choice" in
+    *"AppAPI"*)
+        print_text_in_color "$ICyan" "Downloading the AppAPI configuration script..."
+        run_script ADDONS appapi
+    ;;&
     *"CookieLifetime"*)
         print_text_in_color "$ICyan" "Downloading the CookieLifetime script..."
         run_script ADDONS cookielifetime
@@ -120,6 +125,12 @@ This option is recommended to be run after every major Nextcloud update." "Updat
 $VMLOGS/nextcloud.log {
 daily
 rotate 10
+copytruncate
+}
+$VMLOGS/audit.log {
+daily
+rotate 10
+copytruncate
 }
 NEXTCLOUD_CONF
 
@@ -132,4 +143,17 @@ NEXTCLOUD_CONF
     *)
     ;;
 esac
+
+# Disable AppAPI if not selected during startup (it's enabled by default in the VM)
+if [ -f "$SCRIPTS/nextcloud-startup-script.sh" ]
+then
+    if [[ "$choice" != *"AppAPI"* ]]
+    then
+        if is_app_enabled app_api
+        then
+            print_text_in_color "$ICyan" "Disabling AppAPI since it was not selected..."
+            nextcloud_occ app:disable app_api
+        fi
+    fi
+fi
 exit

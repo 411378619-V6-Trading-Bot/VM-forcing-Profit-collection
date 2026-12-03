@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -8,7 +8,7 @@ SCRIPT_NAME="PLEX Media Server"
 SCRIPT_EXPLAINER="PLEX Media Server is a server application that let's \
 you enjoy all your photos, music, videos, and movies in one place."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -51,6 +51,7 @@ fi
 install_popup "$SCRIPT_NAME"
 
 # Test Hardware transcoding
+DRI_DEVICE=(--device=/dev/dri:/dev/dri -d)
 if lspci -v -s "$(lspci | grep VGA | cut -d" " -f 1)" | grep -q "Kernel driver in use: i915"
 then
     msg_box "Hardware transcoding is available. It is recommended to activate this in Plex later \
@@ -61,6 +62,8 @@ else
     then
         exit 1
     fi
+    # -d is here since the docker run command would fail if DRI_DEVICE is empty
+    DRI_DEVICE=(-d)
 fi
 
 # Find mounts
@@ -68,6 +71,10 @@ DIRECTORIES=$(find /mnt/ -mindepth 1 -maxdepth 2 -type d | grep -v "/mnt/ncdata"
 mapfile -t DIRECTORIES <<< "$DIRECTORIES"
 for directory in "${DIRECTORIES[@]}"
 do
+    # Open directory to make sure that it is accessible
+    ls "$directory" &>/dev/null
+
+    # Continue with the logic
     if mountpoint -q "$directory" && [ "$(stat -c '%a' "$directory")" = "770" ]
     then
         if [ "$(stat -c '%U' "$directory")" = "www-data" ] && [ "$(stat -c '%G' "$directory")" = "www-data" ]
@@ -91,7 +98,7 @@ install_docker
 # Create plex user
 if ! id plex &>/dev/null
 then
-    check_command adduser --no-create-home --quiet --disabled-login --force-badname --gecos "" "plex"
+    check_command adduser --no-create-home --quiet --disabled-login --uid 1005 --gid 1006 --force-badname --gecos "" "plex"
 fi
 
 PLEX_UID="$(id -u plex)"
@@ -110,7 +117,7 @@ docker pull plexinc/pms-docker
 # Create Plex
 # Plex needs ports: 32400/tcp 3005/tcp 8324/tcp 32469/tcp 1900/udp 32410/udp 32412/udp 32413/udp 32414/udp
 print_text_in_color "$ICyan" "Installing Plex Media Server..."
-docker run -d \
+docker run \
 --name plex \
 --restart always \
 --network=host \
@@ -121,7 +128,7 @@ docker run -d \
 -v /home/plex/config:/config \
 -v /home/plex/transcode:/transcode \
 "${MOUNTS[@]}" \
---device=/dev/dri:/dev/dri \
+"${DRI_DEVICE[@]}" \
 plexinc/pms-docker
 
 # Add prune command
@@ -143,14 +150,7 @@ This script is not at the end yet so please continue."
 # Ask if external acces shall get activated
 if yesno_box_yes "Do you want to enable access for PLEX from outside of your LAN?"
 then
-    msg_box "You will have to open port 32400 TCP to make this work.
-You will have the option to automatically open this port by using UPNP in the next step."
-    if yesno_box_no "Do you want to use UPNP to open port 32400 TCP?"
-    then
-        unset FAIL
-        open_port 32400 TCP
-        cleanup_open_port
-    fi
+    msg_box "You will have to open port 32400 TCP in your router to make this work."
     msg_box "After you hit okay, we will check if port 32400 TCP is open."
     check_open_port 32400 "$WANIP4"
 fi

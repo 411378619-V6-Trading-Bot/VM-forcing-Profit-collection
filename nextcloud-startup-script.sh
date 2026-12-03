@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
+# GNU General Public License v3.0
+# https://github.com/nextcloud/vm/blob/main/LICENSE
 
 #########
 
@@ -58,7 +60,7 @@ then
     if ! lvcreate --size 5G --snapshot --name "NcVM-startup" /dev/ubuntu-vg/ubuntu-lv
     then
         msg_box "The creation of a snapshot failed.
-If you just merged and old one, please reboot your server once more. 
+If you just merged and old one, please reboot your server once more.
 It should work afterwards again."
         exit 1
     fi
@@ -150,7 +152,10 @@ run_script MENU startup_configuration
 true
 SCRIPT_NAME="Nextcloud Startup Script"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh 
+source /var/scripts/fetch_lib.sh
+
+# Import if missing and export again to import it by ID or path
+zpool_import_if_missing
 
 # Get all needed variables from the library
 ncdb
@@ -165,8 +170,11 @@ debug_mode
 # Nextcloud 21 is required
 lowest_compatible_nc 21
 
-# Import if missing and export again to import it with UUID
-zpool_import_if_missing
+# Add temporary fix if needed
+if network_ok
+then
+    run_script STATIC temporary-fix-beginning
+fi
 
 # Set phone region (needs the latest KEYBOARD_LAYOUT from lib)
 # shellcheck source=lib.sh
@@ -278,6 +286,7 @@ It will also do the following:
 - Set correct Rewriterules for Nextcloud
 - Copy content from .htaccess to .user.ini (because we use php-fpm)
 - Add additional options if you choose them
+- Set correct CPU cores for Imaginary
 - And more..."
 
 msg_box "PLEASE NOTE:
@@ -324,6 +333,9 @@ printf "\nGenerating new SSH keys for the server...\n"
 rm -v /etc/ssh/ssh_host_*
 dpkg-reconfigure openssh-server
 
+# Generate a new self-signed certificate for the server
+generate_snakeoil_cert
+
 # Generate new PostgreSQL password
 print_text_in_color "$ICyan" "Generating new PostgreSQL password..."
 check_command bash "$SCRIPTS/change_db_pass.sh"
@@ -340,76 +352,80 @@ bash $SCRIPTS/additional_apps.sh
 
 ### Change passwords
 # CLI USER
-msg_box "For better security, we will now change the password for the CLI user in Ubuntu."
 UNIXUSER="$(getent group sudo | cut -d: -f4 | cut -d, -f1)"
-while :
-do
-    UNIX_PASSWORD=$(input_box_flow "Please type in the new password for the current CLI user in Ubuntu: $UNIXUSER.")
-    if [[ "$UNIX_PASSWORD" == *" "* ]]
-    then
-        msg_box "Please don't use spaces."
-    else
-        break
-    fi
-done
-if check_command echo "$UNIXUSER:$UNIX_PASSWORD" | sudo chpasswd
+if [[ "$UNIXUSER" != "ncadmin" ]]
 then
-    msg_box "The new password for the current CLI user in Ubuntu ($UNIXUSER) is now set to: $UNIX_PASSWORD
-    
+   print_text_in_color "$ICyan" "No need to change password for CLI user '$UNIXUSER' since it's not the default user."
+else
+    msg_box "For better security, we will now change the password for the CLI user in Ubuntu."
+    while :
+    do
+        UNIX_PASSWORD=$(input_box_flow "Please type in the new password for the current CLI user in Ubuntu: $UNIXUSER.")
+        if [[ "$UNIX_PASSWORD" == *" "* ]]
+        then
+            msg_box "Please don't use spaces."
+        else
+            break
+        fi
+    done
+    if check_command echo "$UNIXUSER:$UNIX_PASSWORD" | sudo chpasswd
+    then
+        msg_box "The new password for the current CLI user in Ubuntu ($UNIXUSER) is now set to: $UNIX_PASSWORD
+
 This is used when you login to the Ubuntu CLI."
+    fi
 fi
 unset UNIX_PASSWORD
 
 # NEXTCLOUD USER
 NCADMIN=$(nextcloud_occ user:list | awk '{print $3}')
-msg_box "We will now change the username and password for the Web Admin in Nextcloud."
-while :
-do
-    NEWUSER=$(input_box_flow "Please type in the name of the Web Admin in Nextcloud.
-It must differ from the current one: $NCADMIN.\n\nThe only allowed characters for the username are:
-
-'a-z', 'A-Z', '0-9', and '_.@-'")
-    if [[ "$NEWUSER" == *" "* ]]
-    then
-        msg_box "Please don't use spaces."
-    elif [ "$NEWUSER" = "$NCADMIN" ]
-    then
-        msg_box "This username ($NCADMIN) is already in use. Please choose a different one."
-    # - has to be escaped otherwise it won't work.
-    # Inspired by: https://unix.stackexchange.com/a/498731/433213
-    elif [ "${NEWUSER//[A-Za-z0-9_.\-@]}" ]
-    then
-        msg_box "Allowed characters for the username are:\na-z', 'A-Z', '0-9', and '_.@-'\n\nPlease try again."
-    else
-        break
-    fi
-done
-while :
-do
-    OC_PASS=$(input_box_flow "Please type in the new password for the new Web Admin ($NEWUSER) in Nextcloud.")
-    if [[ "$OC_PASS" == *" "* ]]
-    then
-        msg_box "Please don't use spaces."
-    fi
-    # Create new user
-    export OC_PASS
-    if su -s /bin/sh www-data -c "php $NCPATH/occ user:add $NEWUSER --password-from-env -g admin"
-    then
-        msg_box "The new Web Admin in Nextcloud is now: $NEWUSER\nThe password is set to: $OC_PASS
-        
-This is used when you login to Nextcloud itself, i.e. on the web."
-        unset OC_PASS
-        break
-    else
-        any_key "Press any key to choose a different password."
-    fi
-done
-# Delete old user
-if [[ "$NCADMIN" ]]
+if [[ "$NCADMIN" != "ncadmin" ]]
 then
-    print_text_in_color "$ICyan" "Deleting $NCADMIN..."
-    nextcloud_occ user:delete "$NCADMIN"
-    sleep 2
+   print_text_in_color "$ICyan" "No need to change password for GUI user '$NCADMIN' since it's not the default user."
+else
+    msg_box "We will now change the username and password for the Web Admin in Nextcloud."
+    while :
+    do
+        NEWUSER=$(input_box_flow "Please type in the name of the Web Admin in Nextcloud.
+It must differ from the current one: $NCADMIN.\n\nThe only allowed characters for the username are:
+'a-z', 'A-Z', '0-9', and '_.@-'")
+        if [[ "$NEWUSER" == *" "* ]]
+        then
+            msg_box "Please don't use spaces."
+        elif [ "$NEWUSER" = "$NCADMIN" ]
+        then
+            msg_box "This username ($NCADMIN) is already in use. Please choose a different one."
+        # - has to be escaped otherwise it won't work.
+        # Inspired by: https://unix.stackexchange.com/a/498731/433213
+        elif [ "${NEWUSER//[A-Za-z0-9_.\-@]}" ]
+        then
+            msg_box "Allowed characters for the username are:\na-z', 'A-Z', '0-9', and '_.@-'\n\nPlease try again."
+        else
+            break
+        fi
+    done
+    while :
+    do
+        OC_PASS=$(input_box_flow "Please type in the new password for the new Web Admin ($NEWUSER) in Nextcloud.")
+        # Create new user
+        export OC_PASS
+        if su -s /bin/sh www-data -c "php $NCPATH/occ user:add $NEWUSER --password-from-env -g admin"
+        then
+            msg_box "The new Web Admin in Nextcloud is now: $NEWUSER\nThe password is set to: $OC_PASS
+This is used when you login to Nextcloud itself, i.e. on the web."
+            unset OC_PASS
+            break
+        else
+            any_key "Press any key to choose a different password."
+        fi
+    done
+    # Delete old user
+    if [[ "$NCADMIN" ]]
+    then
+        print_text_in_color "$ICyan" "Deleting $NCADMIN..."
+        nextcloud_occ user:delete "$NCADMIN"
+        sleep 2
+    fi
 fi
 
 # We need to unset the cached admin-user since we have changed its name
@@ -420,11 +436,6 @@ msg_box "Well done, you have now finished most of the setup.
 There are still a few steps left but they are automated so sit back and relax! :)"
 
 # Add default notifications
-notify_admin_gui \
-"Please set up SMTP" \
-"Please remember to set up SMTP to be able to send shared links, user notifications and more via email. \
-Please go here and start setting it up: https://your-nextcloud/settings/admin."
-
 notify_admin_gui \
 "Do you need support?" \
 "If you need support, please visit the shop: https://shop.hanssonit.se, or the forum: https://help.nextcloud.com."
@@ -473,9 +484,24 @@ else
     calculate_php_fpm
 fi
 
+# Set correct amount of CPUs for Imaginary
+if does_this_docker_exist ghcr.io/nextcloud-releases/aio-imaginary
+then
+    if which nproc >/dev/null 2>&1
+    then
+        nextcloud_occ config:system:set preview_concurrency_new --value="$(nproc)"
+        nextcloud_occ config:system:set preview_concurrency_all --value="$(($(nproc)*2))"
+    else
+        nextcloud_occ config:system:set preview_concurrency_new --value="2"
+        nextcloud_occ config:system:set preview_concurrency_all --value="4"
+    fi
+fi
+
 # Add temporary fix if needed
-bash "$SCRIPTS"/temporary-fix.sh
-rm "$SCRIPTS"/temporary-fix.sh
+if network_ok
+then
+    run_script STATIC temporary-fix-end
+fi
 
 # Cleanup 1
 nextcloud_occ maintenance:repair
@@ -494,8 +520,11 @@ rm -f "$SCRIPTS/desec_menu.sh"
 rm -f "$NCDATA"/*.log
 
 find /root "/home/$UNIXUSER" -type f \( -name '*.sh*' -o -name '*.html*' -o -name '*.tar*' -o -name 'results' -o -name '*.zip*' \) -delete
-find "$NCPATH" -type f \( -name 'results' -o -name '*.sh*' \) -delete
 sed -i "s|instruction.sh|nextcloud.sh|g" "/home/$UNIXUSER/.bash_profile"
+# TODO: Do we really need this?
+# https://github.com/nextcloud/server/issues/48773
+# find "$NCPATH" -type f \( -name 'results' -o -name '*.sh*' \) -delete
+find "$NCPATH" -type f \( -name 'results' \) -delete
 
 truncate -s 0 \
     /root/.bash_history \
@@ -533,38 +562,53 @@ mesg n
 
 ROOTNEWPROFILE
 
+# Set trusted domains
+run_script STATIC trusted_domains
+
 # Upgrade system
 print_text_in_color "$ICyan" "System will now upgrade..."
 bash $SCRIPTS/update.sh minor
 
+# Add missing indices (if any)
+nextcloud_occ db:add-missing-indices
+
+# Check if new major is out, and inform on how to update
+nc_update
+if version_gt "$NCMAJOR" "$CURRENTMAJOR"
+then
+    msg_box "We noticed that there's a new major release of Nextcloud ($NCVERSION).\nIf you want to update to the latest release instantly, please check this:\n
+https://docs.hanssonit.se/s/W6fMouPiqQz3_Mog/virtual-machines-vm/d/W7Du9uPiqQz3_Mr1/nextcloud-vm-machine-configuration?currentPageId=W7D3quPiqQz3_MsE"
+fi
+
+# Repair
+nextcloud_occ maintenance:repair --include-expensive
+
 # Cleanup 2
 apt-get autoremove -y
 apt-get autoclean
-
-# Set trusted domain in config.php
-run_script NETWORK trusted
-
-# Remove preference for IPv4
-rm -f /etc/apt/apt.conf.d/99force-ipv4 
-apt-get update
 
 # Success!
 msg_box "The installation process is *almost* done.
 
 Please hit OK in all the following prompts and let the server reboot to complete the installation process."
 
+# Enterprise?
+msg_box "ENTERPRISE?
+Nextcloud Enterprise gives professional organizations software optimized and tested for mission critical environments.
+
+More info here: https://nextcloud.com/enterprise/
+Get your license here: https://shop.hanssonit.se/product/nextcloud-enterprise-license-100-users/"
+
 msg_box "TIPS & TRICKS:
-1. Publish your server online: https://goo.gl/iUGE2U
+1. Publish your server online: http://shortio.hanssonit.se/ffOQOXS6Kh
 2. To login to PostgreSQL just type: sudo -u postgres psql nextcloud_db
 3. To update this server just type: sudo bash /var/scripts/update.sh
 4. Install apps, configure Nextcloud, and server: sudo bash $SCRIPTS/menu.sh"
 
 msg_box "SUPPORT:
-Please ask for help in the forums, visit our shop to buy support,
-or buy a yearly subscription from Nextcloud:
+Please ask for help in the forums, visit our shop to buy support:
 - SUPPORT: https://shop.hanssonit.se/product/premium-support-per-30-minutes/
 - FORUM: https://help.nextcloud.com/
-- SUBSCRIPTION: https://shop.hanssonit.se/product/nextcloud-enterprise-license-50-users/
 
 BUGS:
 Please report any bugs here: https://github.com/nextcloud/vm/issues"
@@ -581,7 +625,10 @@ Login to Nextcloud in your browser:
 ### PLEASE HIT OK TO REBOOT ###"
 
 # Reboot
-print_text_in_color "$IGreen" "Installation done, system will now reboot..."
+print_text_in_color "$IGreen" "Installation done! Please hit OK to cleanup the setup files, and reboot the system."
 check_command rm -f "$SCRIPTS/you-can-not-run-the-startup-script-several-times"
 check_command rm -f "$SCRIPTS/nextcloud-startup-script.sh"
-reboot
+if ! reboot
+then
+    shutdown -r now
+fi

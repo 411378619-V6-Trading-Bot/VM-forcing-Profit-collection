@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 # shellcheck disable=SC2024
@@ -9,7 +9,7 @@ SCRIPT_NAME="Restore Backup"
 SCRIPT_EXPLAINER="This script allows to restore Nextcloud and other important data that are \
 stored on the system partition on different installations than the borg-backup was initially made."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -28,7 +28,7 @@ print_text_in_color "$ICyan" "Checking prerequisites..."
 # Check if daily-borg-backup exists
 if ! nextcloud_occ_no_check -V || [ -f "$SCRIPTS/daily-borg-backup.sh" ]
 then
-    SNAPSHOT_USED=$(lvs -o name,data_percent | grep "NcVM-reserved" | awk '{print $2}' | sed 's|\..*||')
+    SNAPSHOT_USED=$(lvs -o name,data_percent | grep "NcVM-reserved" | awk '{print $2}' | sed 's|\..*||' | sed 's|,.*||')
     if [ -n "$SNAPSHOT_USED" ] && [ "$SNAPSHOT_USED" -lt 100 ]
     then
         if yesno_box_no "A usable snapshot was found! \
@@ -79,9 +79,9 @@ then
     exit 1
 fi
 # Check if dbuser is ncadmin
-if [ "$(nextcloud_occ config:system:get dbuser)" != "$NCUSER" ]
+if [ "$(nextcloud_occ config:system:get dbuser)" != "$PGDB_USER" ]
 then
-    msg_box "It seems like the default dbuser is not ncadmin.\nThis is not supported."
+    msg_box "It seems like the default dbuser is not $PGDB_USER.\nThis is not supported."
     exit 1
 fi
 # Check if apache2 is installed
@@ -113,7 +113,8 @@ then
     check_free_space
     if [ "$FREE_SPACE" -lt 30 ]
     then
-        msg_box "Unfortunately NcVM-reserved doesn't exist, hence you are not able to restore the system."
+        msg_box "Unfortunately NcVM-reserved doesn't exist, hence you are not able to restore the system.
+If you just restored and merged the snapshot, you might need to reboot the system another time with 'sudo reboot'."
         exit 1
     else
         if ! lvcreate --size 30G --name "NcVM-reserved" ubuntu-vg
@@ -273,8 +274,10 @@ for repository in "${BORG_REPOS[@]}"
 do
     if grep -q "\[repository\]" "$repository"
     then
-
-        VALID_REPOS+=("${repository%/config}")
+        if ! echo "$repository" | grep -q "/.snapshots/"
+        then 
+            VALID_REPOS+=("${repository%/config}")
+        fi
     fi
 done
 if [ -z "${VALID_REPOS[*]}" ]
@@ -304,6 +307,7 @@ fi
 # Install borg
 print_text_in_color "$ICyan" "Installing borgbackup..."
 install_if_not borgbackup
+apt-get install python3-pyfuse3 --no-install-recommends -y
 
 # Enter password
 while :
@@ -416,7 +420,7 @@ then
     exit 1
 fi
 
-if ! [ -f "$SYSTEM_DIR/$SCRIPTS/nextclouddb.sql" ]
+if ! [ -f "$SYSTEM_DIR/$SCRIPTS/nextclouddb.sql" ] && ! [ -f "$SYSTEM_DIR/$SCRIPTS/nextclouddb.dump" ]
 then
     msg_box "Could not find database dump. this is not supported."
     umount "$BORG_MOUNT"
@@ -478,7 +482,7 @@ do
 done
 
 # Exclude some dirs
-EXCLUDE_DIRECTORIES=("home/plex/config/Library/Application Support/Plex Media Server/Cache" "$NCDATA"/appdata_*/preview "$NCDATA"/*/files_trashbin "$NCDATA"/*/files_versions)
+EXCLUDE_DIRECTORIES=("home/plex/config/Library/Application Support/Plex Media Server/Cache" home/plex/jellyfin/cache "$NCDATA"/appdata_*/preview "$NCDATA"/*/files_trashbin "$NCDATA"/*/files_versions mnt/NCBACKUP mnt/NCBACKUP-OLD "$NCDATA"/*/uploads)
 for directory in "${EXCLUDE_DIRECTORIES[@]}"
 do
     directory="${directory#/*}"
@@ -487,7 +491,7 @@ done
 
 # Restore files
 # Rsync include/exclude patterns: https://stackoverflow.com/a/48010623
-if ! rsync --archive --human-readable --one-file-system -vv --stats \
+if ! rsync --archive --delete --human-readable --one-file-system -vv \
 "${EXCLUDE_DIRS[@]}" "${INCLUDE_DIRS[@]}" "${INCLUDE_FILES[@]}" --exclude='*' "$SYSTEM_DIR/" /
 then
     msg_box "An issue was reported while restoring all needed files."
@@ -499,16 +503,44 @@ fi
 # Database
 print_text_in_color "$ICyan" "Restoring the database..."
 DB_PASSWORD=$(grep "dbpassword" "$SYSTEM_DIR/$NCPATH/config/config.php" | awk '{print $3}' | sed "s/[',]//g")
-sudo -Hiu postgres psql nextcloud_db -c "ALTER USER ncadmin WITH PASSWORD '$DB_PASSWORD'"
+OLD_DB_USER=$(grep "dbuser" "$SYSTEM_DIR/$NCPATH/config/config.php" | awk '{print $3}' | sed "s/[',]//g")
+set -e
+sudo -Hiu postgres psql -c "ALTER USER $PGDB_USER WITH PASSWORD '$DB_PASSWORD'"
 sudo -Hiu postgres psql -c "DROP DATABASE nextcloud_db;"
-sudo -Hiu postgres psql -c "CREATE DATABASE nextcloud_db WITH OWNER ncadmin TEMPLATE template0 ENCODING \"UTF8\";"
-if ! sudo -Hiu postgres psql nextcloud_db < "$SCRIPTS/nextclouddb.sql"
+sudo -Hiu postgres psql -c "CREATE DATABASE nextcloud_db WITH OWNER $PGDB_USER TEMPLATE template0 ENCODING \"UTF8\";"
+if [ "$OLD_DB_USER" != "$PGDB_USER" ]
 then
-    msg_box "An issue was reported while restoring the database."
+    sudo -Hiu postgres psql -c "CREATE USER $OLD_DB_USER WITH PASSWORD '$PGDB_PASS'";
+fi
+set +e
+
+if [ -f "$SCRIPTS/nextclouddb.dump" ]
+then
+    if ! sudo -Hiu postgres psql nextcloud_db < "$SCRIPTS/nextclouddb.dump"
+    then
+        msg_box "An issue was reported while restoring the database."
+        umount "$BORG_MOUNT"
+        umount "$DRIVE_MOUNT"
+        exit 1
+    fi
+else
+    msg_box "Did not find database dump. Cannot continue."
     umount "$BORG_MOUNT"
     umount "$DRIVE_MOUNT"
     exit 1
 fi
+
+set -e
+if [ "$OLD_DB_USER" != "$PGDB_USER" ]
+then
+    sudo -Hiu postgres psql -c "ALTER DATABASE nextcloud_db OWNER TO \"$PGDB_USER\"";
+    sudo -Hiu postgres psql nextcloud_db -c "REASSIGN OWNED BY \"$OLD_DB_USER\" TO \"$PGDB_USER\"";
+    sudo -Hiu postgres psql -c "DROP USER \"$OLD_DB_USER\"";
+fi
+set +e
+
+# Change dbuser to new one
+sed -i "s|'dbuser' =>.*,|'dbuser' => '$PGDB_USER',|" "$NCPATH/config/config.php"
 
 # NTFS
 if grep -q " ntfs-3g " "$SYSTEM_DIR/etc/fstab"
@@ -562,7 +594,7 @@ Before=network.target
 
 [Service]
 Type=forking
-ExecStart=/bin/bash $SCRIPTS/veracrypt-automount.sh
+ExecStart=-/bin/bash $SCRIPTS/veracrypt-automount.sh
 TimeoutStopSec=1
 
 [Install]
@@ -685,9 +717,9 @@ If yes, just press '[ENTER]'."
 msg_box "Restore completed!\n
 You can now simply reinstall all apps and addons that were installed on your server before!\n
 Those need to get installed (if they were installed on the old server before):
-Geoblocking, Disk Monitoring, Fail2Ban, ClamAV, SMTP Mail, DDclient, Activate TLS, OnlyOffice, Push Notifications for Nextcloud, \
-High-Performance backend for Nextcloud Talk, Whiteboard for Nextcloud, Extract for Nextcloud, Vaultwarden, Pi-hole, PiVPN, \
-Plex Media Server, Previewgenerator, Remotedesktop and Midnight Commander.\n
+Geoblocking, Disk Monitoring, Fail2Ban, ClamAV, SMTP Mail, DDclient, Activate TLS, EuroOffice, Push Notifications for Nextcloud, \
+High-Performance backend for Nextcloud Talk, Whiteboard for Nextcloud, Vaultwarden, Pi-hole, WireGuard, \
+Plex Media Server, Jellyfin, Previewgenerator, Remotedesktop and Midnight Commander.\n
 Note:
-Vaultwarden and Plex Media Server files were restored (if they were installed before) but the containers need to get \
+Vaultwarden, Plex Media Server and Jellyfin files were restored (if they were installed before) but the containers need to get \
 installed again to make them run with the restored files."

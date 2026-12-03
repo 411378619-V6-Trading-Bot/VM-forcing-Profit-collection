@@ -1,16 +1,16 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 true
 SCRIPT_NAME="Format sdb"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check if root
 root_check
 
-# Needs to be Ubuntu 18.04 and Multiverse
+# Needs a supported Ubuntu release (see lib.sh) and Multiverse
 check_distro_version
 check_multiverse
 
@@ -43,17 +43,39 @@ elif [ "$SYSVENDOR" == "Xen" ];
 then
     SYSNAME="Xen/XCP-NG"
     DEVTYPE=xvdb
-elif [[ "$SYSVENDOR" == "QEMU" || "$SYSVENDOR" == "Red Hat" ]];
+elif [[ "$SYSVENDOR" == "QEMU" ]];
 then
-    SYSNAME="KVM/QEMU"
+    # Check if using virtio (vd*) or scsi/ide (sd*) disks
+    if lsblk -e7 -e11 | grep -q vdb
+    then
+        SYSNAME="Proxmox/QEMU (VirtIO)"
+        DEVTYPE=vdb
+    else
+        SYSNAME="Proxmox/QEMU"
+        DEVTYPE=sdb
+    fi
+elif [ "$SYSVENDOR" == "Red Hat" ];
+then
+    SYSNAME="Red Hat"
     DEVTYPE=vdb
+elif [[ "$SYSVENDOR" == *"Packer"* ]];
+then
+    # Packer build environment - check for virtio disks
+    if lsblk -e7 -e11 | grep -q vdb
+    then
+        SYSNAME="Packer (VirtIO)"
+        DEVTYPE=vdb
+    else
+        SYSNAME="Packer"
+        DEVTYPE=sdb
+    fi
 elif [ "$SYSVENDOR" == "DigitalOcean" ];
 then
     SYSNAME="DigitalOcean"
     DEVTYPE=sda
-elif [ "$SYSVENDOR" == "Intel(R) Client Systems" ];
+elif home_sme_server
 then
-    SYSNAME="Intel-NUC"
+    SYSNAME="Nextcloud Home/SME Server"
     DEVTYPE=sda
 elif [ "$SYSVENDOR" == "UpCloud" ];
 then
@@ -70,6 +92,10 @@ elif partprobe /dev/sdb &>/dev/null;
 then
     SYSNAME="machines"
     DEVTYPE=sdb
+elif partprobe /dev/nvme0n1  &>/dev/null;
+then
+    SYSNAME="NVMe"
+    DEVTYPE=nvme0n1
 else
     msg_box "It seems like you didn't add a second disk. 
 To be able to put the DATA on a second drive formatted as ZFS you need to add a second disk to this server.
@@ -79,13 +105,14 @@ This script will now exit. Please add a second disk and start over."
 fi
 
 # Get the name of the drive
-DISKTYPE=$(fdisk -l | grep $DEVTYPE | awk '{print $2}' | cut -d ":" -f1 | head -1)
+DISKTYPE=$(fdisk -l | grep "$DEVTYPE" | awk '{print $2}' | cut -d ":" -f1 | head -1)
 if [ "$DISKTYPE" != "/dev/$DEVTYPE" ]
 then
     msg_box "It seems like your $SYSNAME secondary volume (/dev/$DEVTYPE) does not exist.
 This script requires that you mount a second drive to hold the data.
 
 Please shutdown the server and mount a second drive, then start this script again.
+You could also try to run this script again, but choose to manually select the disk instead.
 
 If you want help you can buy support in our shop:
 https://shop.hanssonit.se/product/premium-support-per-30-minutes/"
@@ -150,13 +177,18 @@ then
     check_command zpool create -f -o ashift=12 "$POOLNAME" "$DISKTYPE"
     check_command zpool set failmode=continue "$POOLNAME"
     check_command zfs set mountpoint="$MOUNT_" "$POOLNAME"
-    check_command zfs set compression=lz4 "$POOLNAME"
+    check_command zfs set compression=zstd "$POOLNAME"
     check_command zfs set sync=standard "$POOLNAME"
     check_command zfs set xattr=sa "$POOLNAME"
     check_command zfs set primarycache=all "$POOLNAME"
     check_command zfs set atime=off "$POOLNAME"
     check_command zfs set recordsize=128k "$POOLNAME"
     check_command zfs set logbias=latency "$POOLNAME"
+    if [ -d /sys/firmware/efi ]
+    then
+        # dnodesize can't boot on BIOS, only UEFI mode
+        check_command zfs set dnodesize=auto "$POOLNAME"
+    fi
 
 else
     msg_box "It seems like /dev/$DEVTYPE does not exist.
@@ -166,15 +198,16 @@ Please shutdown the server and mount a second drive, then start this script agai
 
 If you want help you can buy support in our shop:
 https://shop.hanssonit.se/product/premium-support-per-30-minutes/"
+    countdown "Please press 'CTRL+C' to abort this script and shutdown the server with 'sudo poweroff'" "120"
     exit 1
 fi
 }
 format
 
 # Do a backup of the ZFS mount
-if is_this_installed libzfs2linux
+if is_this_installed zfsutils-linux
 then
-    if grep -r $POOLNAME /etc/mtab
+    if grep -r "$POOLNAME" /etc/mtab
     then
         install_if_not zfs-auto-snapshot
         sed -i "s|date --utc|date|g" /usr/sbin/zfs-auto-snapshot
@@ -185,8 +218,8 @@ fi
 if zpool list -v | grep "$DEVTYPE"
 then
     check_command partprobe -s
-    zpool export $POOLNAME
-    zpool import -d /dev/disk/by-id $POOLNAME
+    zpool export "$POOLNAME"
+    zpool import -d /dev/disk/by-id "$POOLNAME"
 fi
 
 # Success!
@@ -205,7 +238,7 @@ Manpage is here:
 http://manpages.ubuntu.com/manpages/focal/man8/zfs-auto-snapshot.8.html
 
 CURRENT STATUS:
-$(zpool status $POOLNAME)
+$(zpool status "$POOLNAME")
 
 $(zpool list)"
     fi

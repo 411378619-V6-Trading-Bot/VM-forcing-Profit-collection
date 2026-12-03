@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 
 # Use local lib file in case there is no internet connection
 if printf "Testing internet connection..." && ping github.com -c 2 >/dev/null 2>&1
@@ -8,7 +8,7 @@ then
 true
 SCRIPT_NAME="Static IP"
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
  # If we have internet, then use the latest variables from the lib remote file
 elif [ -f /var/scripts/lib.sh ]
 then
@@ -42,7 +42,8 @@ msg_box "Copying old netplan.io config files file to:
 if [ -d /etc/netplan/ ]
 then
     mkdir -p /tmp/netplan_io_backup
-    check_command cp -vR /etc/netplan/* /tmp/netplan_io_backup/
+    # Use /. instead of /* so that it doesn't fail if /etc/netplan is empty
+    check_command cp -vR /etc/netplan/. /tmp/netplan_io_backup/
 fi
 
 msg_box "Please note that if the IP address changes during an (remote) SSH connection \
@@ -186,16 +187,19 @@ network:
        $IFACE: #object name
          dhcp4: false # dhcp v4 disable
          dhcp6: false # dhcp v6 disable
-         addresses: 
-         - $LANIP # client IP address
-         gateway4: $GATEWAYIP # gateway address
+         addresses:
+         - $LANIP
+         routes:
+          - to: default
+            via: $GATEWAYIP
          nameservers:
-           addresses: [$DNSs] #name servers
+           addresses: [$DNSs]
 IPCONFIG
 
         msg_box "These are your settings, please make sure they are correct:
 
 $(cat /etc/netplan/nextcloud.yaml)"
+        chmod 600 /etc/netplan/nextcloud.yaml
         netplan try
         set_systemd_resolved_dns "$IFACE"
     else
@@ -206,16 +210,19 @@ network:
        $IFACE2: #object name
          dhcp4: false # dhcp v4 disable
          dhcp6: false # dhcp v6 disable
-         addresses: 
-         - $LANIP # client IP address
-         gateway4: $GATEWAYIP # gateway address
+         addresses:
+         - $LANIP
+         routes:
+          - to: default
+            via: $GATEWAYIP
          nameservers:
-           addresses: [$DNSs] #name servers
+           addresses: [$DNSs]
 IPCONFIGnonvmware
 
         msg_box "These are your settings, please make sure they are correct:
 
 $(cat /etc/netplan/nextcloud.yaml)"
+        chmod 600 /etc/netplan/nextcloud.yaml
         netplan try
         set_systemd_resolved_dns "$IFACE2"
     fi

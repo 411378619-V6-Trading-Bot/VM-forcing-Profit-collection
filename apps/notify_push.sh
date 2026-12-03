@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
@@ -12,7 +12,7 @@ By providing a way for the server to send update notifications to the clients, \
 the need for the clients to make these checks can be greatly reduced, \
 which reduces the load on the servern and delivers notifications to the clients in some cases faster."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -28,7 +28,7 @@ lowest_compatible_nc 21
 
 # Variables
 NOTIFY_PUSH_SERVICE_PATH="/etc/systemd/system/notify_push.service"
-ARCHITECTURE=$(uname -p)
+ARCHITECTURE=$(uname -m)
 
 # Test prequesites
 print_text_in_color "$ICyan" "Checking if Nextcloud is installed..."
@@ -39,16 +39,14 @@ then
     exit 1
 fi
 # Check TLS
-NCDOMAIN=$(nextcloud_occ_no_check config:system:get overwrite.cli.url | sed 's|https://||;s|/||')
-if ! curl -s https://"$NCDOMAIN"/status.php | grep -q 'installed":true'
+check_nextcloud_https "Notify Push"
+
+# Get the NCDOMAIN variable
+if [ -z "$NCDOMAIN" ]
 then
-    msg_box "It seems like Nextcloud is not installed or that you don't use https on:
-$NCDOMAIN.
-Please install Nextcloud and make sure your domain is reachable, or activate TLS
-on your domain to be able to run this script.
-If you use the Nextcloud VM you can use the Let's Encrypt script to get TLS and activate your Nextcloud domain."
-    exit 1
+    ncdomain
 fi
+
 # Check apache conf
 if ! [ -f "$SITES_AVAILABLE/$NCDOMAIN.conf" ]
 then

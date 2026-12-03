@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="Veracrypt"
 SCRIPT_EXPLAINER="This script automates formatting, encrypting and mounting drives with Veracrypt."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -209,13 +209,16 @@ then
 chown root:root "$SCRIPTS/veracrypt-automount.sh"
 chmod 700 "$SCRIPTS/veracrypt-automount.sh"
 
+# Reset maintenance mode to disabled upon restart
+sed -i "/'maintenance'/s/true/false/" "$NCPATH/config/config.php"
+
 # Veracrypt entries
 AUTOMOUNT
 fi
 
 # Write to file
 cat << AUTOMOUNT >> "$SCRIPTS/veracrypt-automount.sh"
-if ! echo "$PASSWORD" | veracrypt -t -k "" --pim=0 --protect-hidden=no --fs-options=defaults \
+if ! echo '$PASSWORD' | veracrypt -t -k "" --pim=0 --protect-hidden=no --fs-options=defaults \
 "/dev/disk/by-partuuid/$PARTUUID" "$MOUNT_PATH"
 then
     sed -i "/'maintenance'/s/false/true/" "$NCPATH/config/config.php"
@@ -259,7 +262,7 @@ else
 fi
 send_mail "One veracrypt drive is not connected anymore!" "Please connect the drive and reboot your server!
 The maintenance mode was activated to prevent any issue with Nextcloud. 
-You can disable it after the drive is successfully mounted again!"
+A reboot should fix the issue if the drive is successfully connected again."
 CONNECTED
 
 # Secure the file
@@ -284,9 +287,9 @@ chmod 700 "$SCRIPTS/adjust-startup-permissions.sh"
 PERMISSIONS
 fi
 cat << PERMISSIONS >> "$SCRIPTS/adjust-startup-permissions.sh"
-find "$MOUNT_PATH/" -not -path "$MOUNT_PATH/.snapshots/*" \\( ! -perm 770 -o ! -group www-data \
--o ! -user www-data \\) -exec chmod 770 {} \\; \
--exec chown www-data:www-data {} \\;
+find "$MOUNT_PATH/" -xdev -not -path "$MOUNT_PATH/.snapshots/*" \\( -type d -o -type f \\) \
+\\( ! -perm 770 -o ! -group www-data -o ! -user www-data \\) \
+-exec chown -h www-data:www-data {} \\; -exec chmod 770 {} \\;
 PERMISSIONS
 
 chown root:root "$SCRIPTS/adjust-startup-permissions.sh"
@@ -297,9 +300,7 @@ crontab -u root -l | { cat; echo "@reboot $SCRIPTS/adjust-startup-permissions.sh
 # Delete crontab
 crontab -u root -l | grep -v 'veracrypt-automount.sh'  | crontab -u root -
 # Create service instead
-if ! [ -f /etc/systemd/system/veracrypt-automount.service ]
-then
-    cat << SERVICE > /etc/systemd/system/veracrypt-automount.service
+cat << SERVICE > /etc/systemd/system/veracrypt-automount.service
 [Unit]
 Description=Mount Veracrypt Devices
 After=boot.mount
@@ -307,14 +308,14 @@ Before=network.target
 
 [Service]
 Type=forking
-ExecStart=/bin/bash $SCRIPTS/veracrypt-automount.sh
+ExecStart=-/bin/bash $SCRIPTS/veracrypt-automount.sh
 TimeoutStopSec=1
 
 [Install]
 WantedBy=multi-user.target
 SERVICE
-    systemctl enable veracrypt-automount
-fi
+systemctl disable veracrypt-automount &>/dev/null
+systemctl enable veracrypt-automount
 
 # Adjust permissions
 print_text_in_color "$ICyan" "Adjusting permissions..."
@@ -370,7 +371,7 @@ chown root:root "$SCRIPTS/scrub-btrfs-weekly.sh"
 chmod 700 "$SCRIPTS/scrub-btrfs-weekly.sh"
 
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 SNAPSHOT
     fi
     cat << SNAPSHOT >> "$SCRIPTS/scrub-btrfs-weekly.sh"
@@ -404,29 +405,64 @@ then
     msg_box "Plex Media Server found. We are now adjusting Plex to be able to use the new drive.
 This can take a while. Please be patient!"
     print_text_in_color "$ICyan" "Downloading the needed tool to get the current Plex config..."
-    docker pull assaflavie/runlike
-    echo '#/bin/bash' > /tmp/pms-conf
-    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock assaflavie/runlike -p plex >> /tmp/pms-conf
-    if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" /tmp/pms-conf
+    docker pull "$RUNLIKE_IMAGE"
+    PMS_CONF="$(mktemp)"
+    echo '#!/bin/bash' > "$PMS_CONF"
+    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNLIKE_IMAGE" -p plex >> "$PMS_CONF"
+    if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" "$PMS_CONF"
     then
         MOUNT_PATH_SED="${MOUNT_PATH//\//\\/}"
-        sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" /tmp/pms-conf
+        sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" "$PMS_CONF"
         docker stop plex
         if ! docker rm plex
         then
             msg_box "Something failed while removing the old container."
             exit 1
         fi
-        if ! bash /tmp/pms-conf
+        if ! bash "$PMS_CONF"
         then
-            msg_box "Starting the new container failed. You can find the config here: '/tmp/pms-conf'"
+            msg_box "Starting the new container failed. You can find the config here: '$PMS_CONF'"
             exit 1
         fi
-        rm /tmp/pms-conf
+        rm -f "$PMS_CONF"
         msg_box "Plex was adjusted!"
     else
-        rm /tmp/pms-conf
+        rm -f "$PMS_CONF"
         msg_box "No need to update Plex, since the drive is already mounted to Plex."
+    fi
+fi
+
+# Test if Jellyfin is installed
+if is_docker_running && docker ps -a --format "{{.Names}}" | grep -q "^jellyfin$"
+then
+    # Reconfiguring Jellyfin
+    msg_box "Jellyfin found. We are now adjusting Jellyfin to be able to use the new drive.
+This can take a while. Please be patient!"
+    print_text_in_color "$ICyan" "Downloading the needed tool to get the current Jellyfin config..."
+    docker pull "$RUNLIKE_IMAGE"
+    JELLYFIN_CONF="$(mktemp)"
+    echo '#!/bin/bash' > "$JELLYFIN_CONF"
+    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNLIKE_IMAGE" -p jellyfin >> "$JELLYFIN_CONF"
+    if ! grep -q "$MOUNT_PATH:$MOUNT_PATH:ro" "$JELLYFIN_CONF"
+    then
+        MOUNT_PATH_SED="${MOUNT_PATH//\//\\/}"
+        sed -i "0,/--volume/s// -v $MOUNT_PATH_SED:$MOUNT_PATH_SED:ro \\\\\n&/" "$JELLYFIN_CONF"
+        docker stop jellyfin
+        if ! docker rm jellyfin
+        then
+            msg_box "Something failed while removing the old container."
+            exit 1
+        fi
+        if ! bash "$JELLYFIN_CONF"
+        then
+            msg_box "Starting the new container failed. You can find the config here: '$JELLYFIN_CONF'"
+            exit 1
+        fi
+        rm -f "$JELLYFIN_CONF"
+        msg_box "Jellyfin was adjusted!"
+    else
+        rm -f "$JELLYFIN_CONF"
+        msg_box "No need to update Jellyfin, since the drive is already mounted to Jellyfin."
     fi
 fi
 

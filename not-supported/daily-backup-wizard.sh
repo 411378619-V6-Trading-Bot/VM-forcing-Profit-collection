@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="Daily Backup Wizard"
 SCRIPT_EXPLAINER="This script helps creating a daily backup script for your server."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -93,7 +93,16 @@ check_free_space
 if ! does_snapshot_exist "NcVM-snapshot" && ! [ "$FREE_SPACE" -ge 50 ]
 then
     msg_box "Unfortunately you have not enough free space on your vgs to \
-create a LVM-snapshot which is a requirement to create a backup script."
+create a LVM-snapshot which is a requirement to create a backup script.
+
+If you are running the script in a VM and not on barebones, you can increase your root partition manually by following these steps:
+1. Shut down the VM and create a snapshot/copy of it (in order to be able to restore the current state)
+2. Now increase the size of the virtual disk1 in your hypervisor by at least 5 GB (e.g. in VMWare Virtualplayer)
+3. Power the VM back on
+4. Log in via SSH and run the following command: 
+'sudo pvresize \$(sudo pvs | grep ubuntu-vg | grep -oP \"/dev/sda[0-9]\")'
+5. Now you can run this script again:
+'sudo bash $SCRIPTS/menu.sh' -> 'Server Configuration' -> 'Daily Backup Wizard'"
     exit 1
 fi
 
@@ -372,6 +381,7 @@ fi
 # Install needed tools
 msg_box "We will now install all needed tools, initialize the Borg backup repository and create the daily backup script now."
 install_if_not borgbackup
+apt-get install python3-pyfuse3 --no-install-recommends -y
 
 # Initialize the borg backup repository
 export BORG_PASSPHRASE="$ENCRYPTION_KEY"
@@ -406,14 +416,14 @@ check_command umount "$BACKUP_MOUNT"
 cat << WRITE_BACKUP_SCRIPT > "$BACKUP_SCRIPT_NAME"
 #!/bin/bash
 
-# T&M Hansson IT AB © - 2021, https://www.hanssonit.se/
+# T&M Hansson IT AB © - 2026, https://www.hanssonit.se/
 # Copyright © 2021 Simon Lindner (https://github.com/szaimen)
 
 true
 SCRIPT_NAME="Daily Borg Backup"
 SCRIPT_EXPLAINER="This script executes the daily Borg backup."
 # shellcheck source=lib.sh
-source /var/scripts/fetch_lib.sh || source <(curl -sL https://raw.githubusercontent.com/nextcloud/vm/master/lib.sh)
+source /var/scripts/fetch_lib.sh
 
 # Check for errors + debug code and abort if something isn't right
 # 1 = ON
@@ -425,7 +435,7 @@ debug_mode
 root_check
 
 # Export Variables
-export ENCRYPTION_KEY="$ENCRYPTION_KEY"
+export ENCRYPTION_KEY='$ENCRYPTION_KEY'
 export BACKUP_TARGET_DIRECTORY="$BACKUP_TARGET_DIRECTORY"
 export BACKUP_MOUNTPOINT="$BACKUP_MOUNT"
 export BORGBACKUP_LOG="$VMLOGS/borgbackup.log"
